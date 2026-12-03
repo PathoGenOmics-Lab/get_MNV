@@ -258,17 +258,23 @@ pub struct VariantAnnotations {
     /// correlate. See [`crate::variants::linkage`].
     #[serde(default)]
     pub linkage: Option<crate::variants::linkage::CodonLinkage>,
-    /// Cis, trans or unresolved, read from `linkage` with the phase-conflict
-    /// thresholds. `None` when there is no linkage. See
+    /// How the row's substitutions sit on the molecules that read all of
+    /// them. `None` for a row of one variant or without molecules. See
+    /// [`crate::variants::linkage::Arrangement`].
+    #[serde(default)]
+    pub arrangement: Option<crate::variants::linkage::Arrangement>,
+    /// Cis, trans or unresolved, read from `arrangement` and confirmed by
+    /// `linkage` with the phase-conflict thresholds. `None` for a row of one
+    /// variant or without molecules. See
     /// [`crate::variants::linkage::CodonPhase`].
     #[serde(default)]
     pub codon_phase: Option<crate::variants::linkage::CodonPhase>,
-    /// Molecules carrying each substitution with the rest of the row at
-    /// reference. Filled only with `--bam` and `--catalogue`, for rows of
-    /// several substitutions, since it is what a per-SNV catalogue match rests
-    /// on. See [`crate::variants::linkage::AloneOnMolecules`].
+    /// The amino acids the molecules carry at the row's codon. Filled only with
+    /// `--bam` and `--catalogue`, for rows of several substitutions that match
+    /// the catalogue, since it is what withholding a match rests on. See
+    /// [`crate::variants::linkage::CodonResidues`].
     #[serde(default)]
-    pub alone_on_molecules: Option<crate::variants::linkage::AloneOnMolecules>,
+    pub codon_residues: Option<crate::variants::linkage::CodonResidues>,
     /// COSMIC SBS96 class of each substitution component, in Event Components
     /// order (`A[C>T]G`, or `-` where the context cannot be read). Empty for a
     /// row with no substitution. See [`crate::variants::sbs`].
@@ -311,7 +317,8 @@ pub struct VariantAnnotations {
     pub catalogue_bases: Vec<Vec<String>>,
     /// The `--catalogue` entries this row would match through a reading no
     /// molecule carries: the reads put a codon's substitutions on different
-    /// molecules, or one substitution always with the rest. Kept apart from
+    /// molecules, one substitution always with the rest or with another change
+    /// at the codon, or the amino acid on no molecule there. Kept apart from
     /// `catalogue`, so a match always means the sample carries what it names.
     #[serde(default)]
     pub catalogue_withheld: Vec<String>,

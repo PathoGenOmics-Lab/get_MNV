@@ -455,36 +455,93 @@ fn every_gene_of_contig(
     })
 }
 
-fn should_count_alone_on_molecules(args: &Args) -> bool {
-    args.bam_file.is_some() && args.catalogue.is_some() && !args.dry_run
-}
-
-/// For every row of several single-base substitutions, the molecules that
-/// carry each substitution with the rest of the row at reference: what a
-/// per-SNV catalogue match claims exists.
-fn count_alone_on_molecules(
+/// The genes the annotation places on `contig` by name: a GFF's, or the TSV
+/// rows that name it. For a contig the variant input has no record on, where a
+/// TSV row naming no contig cannot be placed.
+fn genes_named_on_contig(
     args: &Args,
     contig: &str,
+    parsed: &ParsedInputs,
+    run: SampleRun<'_>,
+) -> AppResult<Vec<Gene>> {
+    if let Some(by_contig) = parsed.preloaded_gff.as_deref() {
+        return Ok(by_contig.get(contig).cloned().unwrap_or_default());
+    }
+    let rows = match run.shared {
+        Some(shared) => shared.tsv_rows(args),
+        None => io::annotation::read_tsv_gene_rows(args.genes_file()).map(Arc::new),
+    }
+    .map_err(reclassify_generic_as_validation)?;
+    Ok(io::annotation::genes_naming(&rows, contig))
+}
+
+fn should_count_codon_residues(args: &Args) -> bool {
+    args.bam_file.is_some() && !args.dry_run && !args.keep_unphased_codon_matches
+}
+
+/// For every row of several substitutions that a catalogue entry matches, the
+/// amino acids the molecules carry at its codon, read from all three bases of
+/// the codon on each molecule: what withholding one of its readings rests on.
+///
+/// Only those rows are read. Every other row's matches stand however its
+/// molecules look, and reading every row of several substitutions was one BAM
+/// query each, five times the run of a typical sample. Returns how many rows
+/// were read.
+fn count_codon_residues(
+    args: &Args,
+    contig: &str,
+    genes: &[Gene],
     variants: &mut [VariantInfo],
-) -> AppResult<()> {
+    sequence: &str,
+    genetic_code: crate::genetic_code::GeneticCode,
+) -> AppResult<usize> {
+    use crate::variants::catalogue_codons;
     let Some(bam_path) = args.bam_file.as_ref() else {
-        return Ok(());
-    };
-    let single_bases = |bases: &[String]| -> Option<Vec<u8>> {
-        bases
-            .iter()
-            .map(|b| (b.len() == 1).then(|| b.as_bytes()[0].to_ascii_uppercase()))
-            .collect()
+        return Ok(0);
     };
     let mut reader: Option<(io::AlignmentReader, Header)> = None;
+    let mut read = 0usize;
     for variant in variants.iter_mut() {
-        if variant.positions.len() < 2 || variant.positions.len() != variant.base_changes.len() {
+        let annotations = &variant.annotations;
+        let matched = !annotations.catalogue.is_empty()
+            || !annotations.catalogue_withheld.is_empty()
+            || annotations
+                .catalogue_bases
+                .iter()
+                .any(|base| !base.is_empty())
+            || annotations
+                .catalogue_bases_withheld
+                .iter()
+                .any(|base| !base.is_empty());
+        if variant.positions.len() < 2 || !matched {
             continue;
         }
-        let (Some(references), Some(alternates)) = (
-            single_bases(&variant.ref_bases),
-            single_bases(&variant.base_changes),
-        ) else {
+        let Some(&first) = variant.positions.first() else {
+            continue;
+        };
+        // The gene object whose codon holds every base of the row.
+        let Some((gene, codon, positions)) = genes
+            .iter()
+            .filter(|gene| gene.name == variant.gene && gene.biotype.is_coding())
+            .find_map(|gene| {
+                let (codon, positions) = variants::codon_holding(gene, first)?;
+                variant
+                    .positions
+                    .iter()
+                    .all(|position| positions.contains(position))
+                    .then_some((gene, codon, positions))
+            })
+        else {
+            continue;
+        };
+        let reference: Option<Vec<u8>> = positions
+            .iter()
+            .map(|&p| sequence.as_bytes().get(p - 1).map(u8::to_ascii_uppercase))
+            .collect();
+        let Some(reference) = reference
+            .as_deref()
+            .and_then(|bases| catalogue_codons::coding_codon(gene, bases))
+        else {
             continue;
         };
         if reader.is_none() {
@@ -498,30 +555,111 @@ fn count_alone_on_molecules(
         let observed = crate::read_count::read_position_bases(
             bam,
             header,
-            contig,
-            &variant.positions,
-            args.min_quality,
-            args.min_mapq,
-            !args.count_mates_separately,
+            crate::read_count::PositionRequest {
+                chrom: contig,
+                positions: &positions,
+                min_phred_quality: args.min_quality,
+                min_mapq: args.min_mapq,
+                pair_aware: !args.count_mates_separately,
+                frame_indels: &[],
+            },
         )?;
-        variant.annotations.alone_on_molecules =
-            Some(crate::variants::linkage::AloneOnMolecules::from_bases(
-                &observed.counts,
-                &references,
-                &alternates,
-            ));
+        let mut residues = crate::variants::linkage::CodonResidues {
+            spanning: observed.spanning,
+            ..Default::default()
+        };
+        for (bases, &count) in observed.counts.iter().chain(&observed.shifted) {
+            if let Some(coding) = catalogue_codons::coding_codon(gene, bases) {
+                *residues
+                    .molecules
+                    .entry(catalogue_codons::codon_residue(
+                        gene,
+                        codon,
+                        coding,
+                        reference,
+                        genetic_code,
+                    ))
+                    .or_default() += count;
+            }
+        }
+        variant.annotations.codon_residues = Some(residues);
+        read += 1;
     }
-    Ok(())
+    Ok(read)
+}
+
+/// The frame-shifting indels among `records` that lie wholly in `gene`'s coding
+/// sequence before codon `codon`: a molecule carrying one reads that codon's
+/// bases in another frame, and they are not the codon there.
+///
+/// A record that changes a base beside its indel (`GCA>T`, a substitution and
+/// a two-base deletion) shifts the frame by its net length as much as a plain
+/// indel does, and is taken when every part of it lies before the codon.
+fn frame_indels_before(
+    gene: &Gene,
+    codon: usize,
+    records: &[VcfPosition],
+) -> Vec<crate::read_count::FrameIndel> {
+    let first = 3 * codon - 2;
+    records
+        .iter()
+        .filter_map(|record| {
+            let indel = crate::read_count::FrameIndel::new(
+                record.record_start,
+                &record.ref_allele,
+                &record.alt_allele,
+            )?;
+            let event = record.event();
+            // Whether a part that changes the length is in the coding sequence.
+            let mut coding_indel = false;
+            let before = event
+                .components
+                .iter()
+                .all(|component| match component.kind {
+                    variants::AlleleComponentKind::Deletion => {
+                        let last = component.position + component.ref_allele.len() - 1;
+                        let coding: Vec<usize> = (component.position..=last)
+                            .filter_map(|position| variants::coding_number(gene, position))
+                            .collect();
+                        coding_indel |= !coding.is_empty();
+                        coding.iter().all(|&n| n < first)
+                    }
+                    // Between two coding bases, and before the codon's first.
+                    variants::AlleleComponentKind::Insertion => {
+                        let position = component.position;
+                        match (
+                            variants::coding_number(gene, position),
+                            variants::coding_number(gene, position + 1),
+                        ) {
+                            (Some(a), Some(b)) => {
+                                coding_indel = true;
+                                a.max(b) <= first
+                            }
+                            _ => false,
+                        }
+                    }
+                    variants::AlleleComponentKind::Snp => {
+                        variants::coding_number(gene, component.position).is_none_or(|n| n < first)
+                    }
+                    _ => false,
+                });
+            (before && coding_indel).then_some(indel)
+        })
+        .collect()
 }
 
 /// `--read-catalogue-codons`: every codon a catalogue protein entry names on
 /// this contig, read from the molecules, and the codon alleles they carry.
+///
+/// `called` says whether the variant input has records on the contig. Where it
+/// has none, only the genes the annotation names on the contig are read.
 pub(crate) fn read_catalogue_codons(
     args: &Args,
     contig: &str,
     parsed: &ParsedInputs,
     genetic_code: crate::genetic_code::GeneticCode,
     run: SampleRun<'_>,
+    called: bool,
 ) -> AppResult<Vec<crate::variants::catalogue_codons::CodonAllele>> {
     use crate::variants::catalogue_codons::{catalogue_codons, codon_alleles, AlleleFloor};
     let (Some(catalogue), Some(bam_path)) = (parsed.catalogue.as_deref(), args.bam_file.as_ref())
@@ -530,19 +668,44 @@ pub(crate) fn read_catalogue_codons(
     };
     let reference = io::reference_for_chrom(&parsed.references, contig)
         .map_err(reclassify_generic_as_validation)?;
-    let genes = every_gene_of_contig(args, contig, parsed, run)?;
+    let genes = if called {
+        every_gene_of_contig(args, contig, parsed, run)?
+    } else {
+        genes_named_on_contig(args, contig, parsed, run)?
+    };
     let codons = catalogue_codons(catalogue, &genes);
     if codons.is_empty() {
         return Ok(Vec::new());
     }
     let (mut reader, header) = io::AlignmentReader::open(bam_path, &args.fasta_file)
         .map_err(|e| AppError::validation(format!("Failed to open '{bam_path}': {e}")))?;
+    // A FASTA can carry contigs the reads were never aligned to, a plasmid
+    // left out of the mapping: there is nothing to read there, and asking the
+    // BAM for it stopped the run and took every output with it.
+    if !header.reference_sequences().contains_key(contig.as_bytes()) {
+        log::warn!(
+            "Contig '{contig}' -> not in the header of '{bam_path}': its {} catalogue codon(s) \
+             were not read",
+            codons.len()
+        );
+        return Ok(Vec::new());
+    }
     let floor = AlleleFloor {
         min_frequency: args.catalogue_codon_min_freq,
         min_molecules: args.catalogue_codon_min_reads,
     };
+    let records = parsed
+        .snp_by_contig
+        .get(contig)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    // Re-anchored as the main table reads them: an insertion written against
+    // the base after it (`31 A>TA`) is the one written `30 C>CT`, and only the
+    // second is read forward from the base it follows.
+    let (records, _) = io::left_anchor_insertions(records, &reference);
     let mut alleles = Vec::new();
     for codon in &codons {
+        let frame_indels = frame_indels_before(&genes[codon.gene], codon.codon, &records);
         let triplets = crate::read_count::read_codon_triplets(
             &mut reader,
             &header,
@@ -552,6 +715,7 @@ pub(crate) fn read_catalogue_codons(
                 min_phred_quality: args.min_quality,
                 min_mapq: args.min_mapq,
                 pair_aware: !args.count_mates_separately,
+                frame_indels: &frame_indels,
             },
         )?;
         alleles.extend(codon_alleles(
@@ -1169,6 +1333,7 @@ pub(crate) fn process_contig(
     };
     for variant in &mut all_variants {
         variant.annotations.codon_phase = crate::variants::linkage::CodonPhase::classify(
+            variant.annotations.arrangement,
             variant.annotations.linkage,
             args.phase_conflict_dprime,
             args.phase_conflict_p,
@@ -1209,21 +1374,37 @@ pub(crate) fn process_contig(
     // gene is placed from the gene's start, and that gene holds no variant.
     if let Some(catalogue) = catalogue {
         let every_gene = every_gene_of_contig(args, contig, parsed, run)?;
-        if should_count_alone_on_molecules(args) {
-            count_alone_on_molecules(args, contig, &mut all_variants)?;
+        let policy = crate::variants::catalogue::PhasePolicy {
+            min_magnitude: args.phase_conflict_dprime,
+            max_p_value: args.phase_conflict_p,
+            keep_unphased: args.keep_unphased_codon_matches,
+            min_frequency: args.catalogue_codon_min_freq,
+        };
+        let annotate = |variants: &mut [VariantInfo]| {
+            crate::variants::catalogue::annotate_catalogue(
+                catalogue,
+                variants,
+                &every_gene,
+                reference.sequence,
+                policy,
+            )
+        };
+        let mut other_reference = annotate(&mut all_variants);
+        // Withholding a match asks which amino acids the molecules carry at its
+        // codon. Only rows the catalogue matches need asking, so they are read
+        // now and the catalogue placed again with what they carry.
+        if should_count_codon_residues(args)
+            && count_codon_residues(
+                args,
+                contig,
+                &every_gene,
+                &mut all_variants,
+                reference.sequence,
+                genetic_code,
+            )? > 0
+        {
+            other_reference = annotate(&mut all_variants);
         }
-        let other_reference = crate::variants::catalogue::annotate_catalogue(
-            catalogue,
-            &mut all_variants,
-            &every_gene,
-            reference.sequence,
-            crate::variants::catalogue::PhasePolicy {
-                min_magnitude: args.phase_conflict_dprime,
-                max_p_value: args.phase_conflict_p,
-                keep_unphased: args.keep_unphased_codon_matches,
-                min_frequency: args.catalogue_codon_min_freq,
-            },
-        );
         if other_reference > 0 {
             log::warn!(
                 "Contig '{contig}' -> {other_reference} catalogue entr(y/ies) name a reference base \

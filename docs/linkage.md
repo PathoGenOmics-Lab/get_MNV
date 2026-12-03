@@ -146,23 +146,29 @@ linkage-support sweeps.
 
 ## Cis or trans: the Codon Phase column
 
-`D'` and its p-value are numbers; the `Codon Phase` column (the `CPHASE` INFO
-key) turns them into the reading a person would act on, with the same two
-thresholds that decide when a catalogue match is withheld (below):
+The `Codon Phase` column (the `CPHASE` INFO key) says how the row's
+substitutions sit on the molecules that read all of them, the reading a person
+would act on. It is read from the molecules, and `D'` confirms it with the
+same two thresholds that decide when a catalogue match is withheld (below):
 
 | `Codon Phase` | When | What it means for the codon |
 |---|---|---|
-| `cis` | `D'` >= `--phase-conflict-dprime` and p <= `--phase-conflict-p` | One molecule carries every substitution: read the codon as one change, as in `AA Changes` |
-| `trans` | `D'` <= minus `--phase-conflict-dprime` and p <= `--phase-conflict-p` | The substitutions sit on different molecules: read each on its own, as in `SNP AA Changes` |
-| `unresolved` | linkage measured, neither of the above | The molecules were asked and did not answer clearly enough |
-| `-` | no linkage | Nothing was measured; this is not a finding |
+| `cis` | no molecule carries one substitution without the others, and `D'` >= `--phase-conflict-dprime` with p <= `--phase-conflict-p` where `D'` is defined | One change: read the codon as one, as in `AA Changes` |
+| `trans` | no molecule carries more than one, each is on molecules of its own, and `D'` <= minus `--phase-conflict-dprime` with p <= `--phase-conflict-p` | Separate populations: read each substitution on its own, unless `Catalogue Withheld` says one always travels with a change outside the row |
+| `unresolved` | the molecules were read and are neither | Double mutants beside single ones, a substitution on no molecule, or too few molecules for `D'` to confirm |
+| `-` | a row of one variant, or no molecule read every position | Nothing was measured; this is not a finding |
 
-In a clonal sample a codon with two substitutions is `cis` by construction,
-since every molecule carries both. The column matters in mixed samples, where
-two changes in one codon can be one double mutant (`cis`) or two populations
-with one change each (`trans`). In the second case the merged codon names an
-amino acid no molecule carries: a mixture of `GAC>GGC` (Asp>Gly) and `GAC>AAC`
-(Asp>Asn) merges to `AGC` (Ser).
+In a clonal sample a codon with two substitutions is `cis` by construction:
+every molecule carries both, which leaves `D'` undefined and the arrangement
+plain. The column matters in mixed samples, where two changes in one codon can
+be one double mutant (`cis`) or two populations with one change each (`trans`).
+In the second case the merged codon names an amino acid no molecule carries: a
+mixture of `GAC>GGC` (Asp>Gly) and `GAC>AAC` (Asp>Asn) merges to `AGC` (Ser).
+`D'` alone cannot tell these apart: with both substitutions on more than half
+the molecules it reaches -1 while 30% of them carry the whole codon, which is
+`unresolved` here, since both the codon and the single changes are on
+molecules. In a row of three substitutions, two that travel together beside a
+third on other molecules are `unresolved` too.
 
 ## When the reads refute a reading
 
@@ -181,9 +187,9 @@ Catalogue Withheld  RIF: Assoc w R (rpoB p.Ser450Tyr, codon reading only: no mol
 ```
 
 The entry is still listed, so nothing is hidden, but it is no longer stated
-as found. A match both readings make is untouched, and so is a match on a
-nucleotide (`c.1349C>A`, `g.761155C>A`): that base is on the molecules
-whatever company it keeps.
+as found. A match both readings make stands unless both are refuted (below),
+and a match on a nucleotide (`c.1349C>A`, `g.761155C>A`) always stands: that
+base is on the molecules whatever company it keeps.
 
 **The molecules decide, `D'` confirms.** The codon reading is refuted when
 none of the molecules spanning the codon carries every substitution (`MNV
@@ -206,22 +212,43 @@ a reading on a `D'` of -0.05, a measurable but meaningless exclusion; the
 magnitude alone would let three molecules do it. `--keep-unphased-codon-matches`
 lists every such match in `Catalogue` as any other.
 
-### A substitution that always travels with another change
+### When no molecule carries the amino acid
 
 `D'` is measured against the row's own alternates, and in a codon with a
 second alternate at one position that is not enough. Take a codon `GCT` read
 on molecules as `CTT`, `TCT`, `CCT` and the reference: the row pairing `G>T`
 at the first base with `C>T` at the second is trans, and the `C>T` molecules
 (`CTT`) do lack that row's `G>T`, so by the row's own counts `C>T` stands
-alone. It does not: it is always with `G>C`, and its per-SNV codon `GTT` is on
-no molecule. So with `--catalogue` and `--bam` get_MNV also counts, for each
-substitution of a row, the molecules that carry it with every other position
-of the row at reference. A per-SNV match is withheld when that count is zero
-and the molecules spanning the row are enough for the absence to be evidence:
-had the per-SNV codon been on a fraction `--catalogue-codon-min-freq` (0.05)
-of them, seeing it on none would have probability at most
-`--phase-conflict-p` (0.05). At the defaults that needs 59 molecules; below
-that the match stands. `--keep-unphased-codon-matches` lists these too.
+alone. It does not: it is always with `G>C`, and its per-SNV codon `GTT`
+(Val) is on no molecule. So with `--catalogue` and `--bam` get_MNV also reads
+all three bases of the codon on each molecule, for the rows of two or more
+substitutions a catalogue entry matches, and translates them: what an entry
+names is an amino acid, and a
+molecule can carry it on another codon, with a synonymous change at another
+base. A reading is withheld when no molecule carries the amino acid it gives
+and the molecules spanning the codon are enough for the absence to be
+evidence: had that amino acid been on a fraction `--catalogue-codon-min-freq`
+(0.05) of them, seeing it on none would have probability at most
+`--phase-conflict-p` (0.05). At the defaults that needs 59 molecules. A row of
+one substitution is not read, and its match stands.
+
+With fewer, the other row of the example can still tell: on the row pairing
+`G>C` with `C>T`, every molecule with `C>T` carries `G>C`, which `D'` confirms
+once there are molecules enough. A substitution's own reading is one codon
+whichever row it appears on, the reference with that substitution alone, so it
+gets one verdict for the whole codon: when any row shows that every molecule
+with the substitution carries that row's other alternates, the reading is
+withheld on every row it appears on, and the rows that could not see it from
+their own counts give the reason `per-SNV reading only: no molecule carries
+this substitution without another change at this codon` (from 59 molecules on,
+the amino acid reason instead, which is checked first). The amino acid test
+applies to the codon reading too, which a substitution on no molecule leaves
+without a `D'` to refute it.
+
+Both readings of a codon can be refuted at once, and an entry both make is
+then withheld as well (`codon and per-SNV readings: no molecule carries
+either`), as is a loss-of-function entry that rests on a stop no molecule
+carries. `--keep-unphased-codon-matches` lists all of these too.
 
 ### Why this is withheld rather than deleted
 

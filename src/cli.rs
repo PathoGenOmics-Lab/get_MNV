@@ -259,18 +259,20 @@ pub struct Args {
     #[arg(long = "catalogue", value_name = "TSV_FILE")]
     pub catalogue: Option<String>,
 
-    /// Keep a catalogue match that one reading of a codon alone supports even
-    /// when no read carries that reading.
+    /// List a catalogue match even when it rests only on readings no molecule
+    /// carries.
     ///
     /// With `--bam`, the molecules say whether a codon's substitutions travel
     /// together. When no molecule carries the whole codon, the amino acid the
     /// codon spells is carried by nothing in the sample; when every molecule
-    /// with a substitution carries the rest too, that substitution's own amino
-    /// acid is not either. A catalogue entry matched through such a reading
-    /// alone is withheld: it moves to the Catalogue Withheld column and the
-    /// CATW INFO key, with the reason, so the row keeps the evidence without
-    /// asserting the change. Pass this to list such a match as any other,
-    /// as get_MNV did before it withheld any.
+    /// with a substitution carries the rest too, as any row of the codon reads
+    /// it, that substitution's own amino acid is not either; and with
+    /// `--catalogue`, the codon's three bases on each molecule say which amino
+    /// acids are there at all. A catalogue entry matched only through readings
+    /// no molecule carries is withheld: it moves to the Catalogue Withheld
+    /// column and the CATW INFO key, with the reason, so the row keeps the
+    /// evidence without asserting the change. Pass this to list such a match as
+    /// any other, as get_MNV did before it withheld any.
     #[arg(long = "keep-unphased-codon-matches")]
     pub keep_unphased_codon_matches: bool,
 
@@ -285,25 +287,29 @@ pub struct Args {
 
     /// Largest Fisher exact p-value accepted as evidence that a codon's
     /// substitutions exclude each other, or travel together (default: 0.05).
-    /// Between 0 and 1.
+    /// With --catalogue it also bounds the chance of seeing an amino acid on no
+    /// molecule had it been at --catalogue-codon-min-freq, for that absence to
+    /// withhold a match (59 molecules at the defaults). Between 0 and 1.
     #[arg(long = "phase-conflict-p", default_value_t = 0.05)]
     pub phase_conflict_p: f64,
 
     /// Read every codon a `--catalogue` protein entry names straight from the
     /// `--bam`, molecule by molecule, whatever the variant input called there,
-    /// and write the codon alleles found to `<prefix>.catalogue_codons.tsv`.
-    /// Each allele is one molecule's triplet, so a minority population the
-    /// caller missed is still seen, and two changes on different molecules are
-    /// two alleles rather than one merged codon. Requires --bam and
-    /// --catalogue.
+    /// on contigs it has no record on too, and write the codon alleles found to
+    /// `<prefix>.catalogue_codons.tsv`. Each allele is one molecule's triplet,
+    /// so a minority population the caller missed is still seen, and two
+    /// changes on different molecules are two alleles rather than one merged
+    /// codon. Requires --bam and --catalogue; refused with --sample all, since
+    /// one BAM is one sample's molecules.
     #[arg(long = "read-catalogue-codons")]
     pub read_catalogue_codons: bool,
 
     /// Smallest fraction of the molecules spanning a catalogue codon that a
     /// codon allele must reach to be written by --read-catalogue-codons
-    /// (default: 0.05). With --bam and --catalogue it is also the frequency a
-    /// per-SNV codon carried by no molecule would have needed for its absence
-    /// to withhold the match. Between 0 and 1.
+    /// (default: 0.05). With --bam and --catalogue it is also the frequency an
+    /// amino acid carried by no molecule at a codon would have needed for its
+    /// absence to withhold a match on it, on a row of two or more
+    /// substitutions; 0 turns that test off. Between 0 and 1.
     #[arg(long = "catalogue-codon-min-freq", default_value_t = 0.05)]
     pub catalogue_codon_min_freq: f64,
 

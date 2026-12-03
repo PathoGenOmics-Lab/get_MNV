@@ -69,39 +69,98 @@ impl CodonLinkage {
     }
 }
 
-/// What the molecules say about how this row's substitutions are arranged,
-/// using the same thresholds that decide whether a catalogue reading is
-/// withheld.
+/// How a row's substitutions sit on the molecules that read every one of them:
+/// how many molecules carry all of them, exactly one, more than one but not
+/// all, or none, and how many of the substitutions no such molecule carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Arrangement {
+    pub together: usize,
+    pub apart: usize,
+    pub partly: usize,
+    pub neither: usize,
+    pub unseen: usize,
+}
+
+impl Arrangement {
+    /// Counted from the pattern each spanning molecule showed, one flag per
+    /// substitution of the row. `None` when no molecule read every position,
+    /// which says nothing about the arrangement.
+    pub fn from_patterns(patterns: &[(Vec<bool>, usize)], positions: usize) -> Option<Self> {
+        let mut arrangement = Self::default();
+        let mut seen = vec![false; positions];
+        for (pattern, count) in patterns {
+            let count = *count;
+            if pattern.len() != positions || count == 0 {
+                continue;
+            }
+            let carried = pattern.iter().filter(|&&carried| carried).count();
+            let slot = match carried {
+                0 => &mut arrangement.neither,
+                1 => &mut arrangement.apart,
+                n if n == positions => &mut arrangement.together,
+                _ => &mut arrangement.partly,
+            };
+            *slot += count;
+            for (seen, &carried) in seen.iter_mut().zip(pattern) {
+                *seen |= carried;
+            }
+        }
+        let spanning =
+            arrangement.together + arrangement.apart + arrangement.partly + arrangement.neither;
+        (positions > 1 && spanning > 0).then(|| Self {
+            unseen: seen.iter().filter(|&&seen| !seen).count(),
+            ..arrangement
+        })
+    }
+}
+
+/// How this row's substitutions are arranged on the molecules, read from the
+/// molecules themselves and confirmed by `D'` with the phase-conflict
+/// thresholds.
 ///
 /// In a clonal sample every substitution is on every molecule and the codon is
 /// read as one change. In a mixed sample two substitutions in one codon can sit
-/// on one molecule (cis, one double mutant) or on different molecules (trans,
-/// two populations, each with one change). A trans codon read as one change
-/// names an amino acid that no molecule carries; its real alleles are the
-/// per-SNV ones.
+/// on one molecule (cis, one double mutant), on different molecules (trans,
+/// two populations, each with one change), or both. `D'` alone cannot tell
+/// these apart: with both substitutions on more than half the molecules it
+/// reaches -1 while 30% of them carry the whole codon, and it is undefined for
+/// the clearest cis of all, a codon every molecule carries whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CodonPhase {
-    /// The substitutions travel together: read the codon as one change.
+    /// Every molecule carrying any of the substitutions carries all of them:
+    /// read the codon as one change.
     Cis,
-    /// The substitutions exclude each other: read each one on its own.
+    /// No molecule carries more than one, each is on molecules of its own, and
+    /// `D'` says they exclude each other: read each one on its own.
     Trans,
-    /// The molecules were consulted but neither reading is supported strongly
-    /// enough.
+    /// The molecules were read and are neither: both arrangements are present,
+    /// a substitution is on no molecule, or the evidence is too thin.
     Unresolved,
 }
 
 impl CodonPhase {
-    /// Classify a measured linkage. `None` when there is no linkage to read,
-    /// which says nothing about the arrangement.
+    /// Classify a row from its molecules. `None` when no molecule read every
+    /// position, which says nothing about the arrangement.
     pub fn classify(
+        arrangement: Option<Arrangement>,
         linkage: Option<CodonLinkage>,
         min_magnitude: f64,
         max_p_value: f64,
     ) -> Option<Self> {
-        let ld = linkage?;
-        Some(if ld.confirms_codon(min_magnitude, max_p_value) {
+        let arrangement = arrangement?;
+        let cis = arrangement.together > 0
+            && arrangement.apart == 0
+            && arrangement.partly == 0
+            // `D'` is undefined when every molecule carries the whole codon,
+            // which is cis by construction; otherwise it must agree.
+            && linkage.is_none_or(|ld| ld.confirms_codon(min_magnitude, max_p_value));
+        let trans = arrangement.together == 0
+            && arrangement.partly == 0
+            && arrangement.unseen == 0
+            && linkage.is_some_and(|ld| ld.contradicts_codon(min_magnitude, max_p_value));
+        Some(if cis {
             Self::Cis
-        } else if ld.contradicts_codon(min_magnitude, max_p_value) {
+        } else if trans {
             Self::Trans
         } else {
             Self::Unresolved
@@ -123,63 +182,38 @@ impl std::fmt::Display for CodonPhase {
     }
 }
 
-/// For each substitution of a row, how many molecules carry it with every
-/// other position of the row at the reference base: the molecules that carry
-/// that substitution's own codon, and so its per-SNV amino acid.
+/// The amino acids the molecules carry at a row's codon, read from all three
+/// of its bases on each molecule that read them: what a catalogue protein
+/// entry, which names an amino acid, says the sample has.
 ///
-/// Not the same as the row's `SNP Reads`, which counts molecules carrying the
-/// substitution without *this row's* other alternates. Where another position
-/// of the codon has a second alternate, a molecule can lack this row's
-/// alternate there and still not be reference, and then it carries a third
-/// codon, not the per-SNV one.
+/// A reading's codon can be missing from every molecule while its amino acid
+/// is not: a molecule with the substitution and a synonymous change at another
+/// base of the codon carries the same residue on another codon. And a change
+/// at a base of the codon the caller did not report turns a molecule's codon
+/// into a third one, which only reading every base of the codon sees.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct AloneOnMolecules {
-    /// Per substitution, in the row's order.
-    pub alone: Vec<usize>,
-    /// Molecules that read every position of the row.
+pub struct CodonResidues {
+    /// Molecules per residue, `*` for a stop and `?` for a codon 1 that no
+    /// longer starts the protein.
+    pub molecules: std::collections::BTreeMap<char, usize>,
+    /// Molecules that read all three bases of the codon.
     pub spanning: usize,
 }
 
-impl AloneOnMolecules {
-    /// Whether no molecule carries substitution `base` with the rest of the row
-    /// at reference, and `spanning` molecules are enough for that absence to
-    /// mean something: had that codon been on a fraction `min_frequency` of the
-    /// molecules, seeing it on none would have probability at most
-    /// `max_p_value`.
-    pub fn refutes_alone(&self, base: usize, min_frequency: f64, max_p_value: f64) -> bool {
-        if self.alone.get(base) != Some(&0) || self.spanning == 0 || min_frequency <= 0.0 {
+impl CodonResidues {
+    /// Whether no molecule carries `residue`, and `spanning` molecules are
+    /// enough for that absence to mean something: had the residue been on a
+    /// fraction `min_frequency` of the molecules, seeing it on none would have
+    /// probability at most `max_p_value`.
+    pub fn absent(&self, residue: char, min_frequency: f64, max_p_value: f64) -> bool {
+        if self.molecules.get(&residue).is_some_and(|&count| count > 0)
+            || self.spanning == 0
+            || min_frequency <= 0.0
+        {
             return false;
         }
         let exponent = i32::try_from(self.spanning).unwrap_or(i32::MAX);
         (1.0 - min_frequency.min(1.0)).powi(exponent) <= max_p_value
-    }
-
-    /// Count, from the bases each molecule carried at the row's positions.
-    pub fn from_bases(
-        counts: &std::collections::BTreeMap<Vec<u8>, usize>,
-        references: &[u8],
-        alternates: &[u8],
-    ) -> Self {
-        let mut alone = vec![0usize; references.len()];
-        let mut spanning = 0usize;
-        for (bases, &count) in counts {
-            if bases.len() != references.len() {
-                continue;
-            }
-            spanning += count;
-            for (base, slot) in alone.iter_mut().enumerate() {
-                let carries = bases[base] == alternates[base];
-                let rest_reference = bases
-                    .iter()
-                    .zip(references)
-                    .enumerate()
-                    .all(|(other, (seen, reference))| other == base || seen == reference);
-                if carries && rest_reference {
-                    *slot += count;
-                }
-            }
-        }
-        Self { alone, spanning }
     }
 }
 
@@ -626,62 +660,77 @@ mod tests {
         assert!(!weak.contradicts_codon(0.5, 0.05));
     }
 
+    /// Two substitutions, molecules counted as both / first only / second only
+    /// / neither, read the way the read counter reports them.
+    fn phase(both: usize, first: usize, second: usize, neither: usize) -> Option<CodonPhase> {
+        let patterns: Vec<(Vec<bool>, usize)> = [
+            (vec![true, true], both),
+            (vec![true, false], first),
+            (vec![false, true], second),
+            (vec![false, false], neither),
+        ]
+        .into_iter()
+        .filter(|(_, count)| *count > 0)
+        .collect();
+        CodonPhase::classify(
+            Arrangement::from_patterns(&patterns, 2),
+            codon_linkage(&patterns, 2),
+            0.5,
+            0.05,
+        )
+    }
+
     #[test]
-    fn codon_phase_reads_cis_trans_and_unresolved_from_the_same_thresholds() {
-        let ld = |d_prime: f64, p_value: f64| CodonLinkage {
-            d_prime,
-            r_squared: 0.0,
-            p_value,
-            molecules: 100,
-        };
-        assert_eq!(
-            CodonPhase::classify(Some(ld(1.0, 1e-10)), 0.5, 0.05),
-            Some(CodonPhase::Cis)
-        );
-        assert_eq!(
-            CodonPhase::classify(Some(ld(-1.0, 1e-10)), 0.5, 0.05),
-            Some(CodonPhase::Trans)
-        );
-        // Strong but not significant, and significant but weak: neither reading.
-        assert_eq!(
-            CodonPhase::classify(Some(ld(-1.0, 0.2)), 0.5, 0.05),
-            Some(CodonPhase::Unresolved)
-        );
-        assert_eq!(
-            CodonPhase::classify(Some(ld(0.2, 1e-10)), 0.5, 0.05),
-            Some(CodonPhase::Unresolved)
-        );
-        // No linkage is no claim at all, not an unresolved one.
-        assert_eq!(CodonPhase::classify(None, 0.5, 0.05), None);
+    fn codon_phase_is_read_from_the_molecules_and_confirmed_by_d_prime() {
+        // Two populations and no double mutant.
+        assert_eq!(phase(0, 10, 10, 0), Some(CodonPhase::Trans));
+        // D' is -1 here too, but three molecules carry the whole codon.
+        assert_eq!(phase(3, 7, 7, 0), Some(CodonPhase::Unresolved));
+        // Every molecule carries both: D' is undefined, and the codon is cis.
+        assert_eq!(phase(20, 0, 0, 0), Some(CodonPhase::Cis));
+        assert_eq!(phase(10, 0, 0, 10), Some(CodonPhase::Cis));
+        // A double mutant beside a population with one change: both readings
+        // are on molecules, so neither describes them.
+        assert_eq!(phase(20, 0, 50, 30), Some(CodonPhase::Unresolved));
+        // Too few molecules for D' to say anything.
+        assert_eq!(phase(0, 3, 3, 0), Some(CodonPhase::Unresolved));
+        assert_eq!(phase(2, 0, 0, 1), Some(CodonPhase::Unresolved));
+        // One substitution on no molecule.
+        assert_eq!(phase(0, 20, 0, 5), Some(CodonPhase::Unresolved));
+        // No molecule read both positions: no claim at all.
+        assert_eq!(phase(0, 0, 0, 0), None);
         assert_eq!(CodonPhase::Trans.to_string(), "trans");
     }
 
     #[test]
-    fn a_substitution_always_with_another_change_is_alone_on_no_molecule() {
-        use std::collections::BTreeMap;
-        // Row of two positions, reference G C, alternates T T. Molecules: C T
-        // (the second alternate with another change at the first position),
-        // T C (first alone), G C (reference).
-        let counts = BTreeMap::from([
-            (b"CT".to_vec(), 35),
-            (b"TC".to_vec(), 34),
-            (b"CC".to_vec(), 20),
-            (b"GC".to_vec(), 4),
-        ]);
-        let alone = AloneOnMolecules::from_bases(&counts, b"GC", b"TT");
-        assert_eq!(alone.alone, vec![34, 0]);
-        assert_eq!(alone.spanning, 93);
-        // 0.95^93 is under 0.01: the absence is evidence.
-        assert!(alone.refutes_alone(1, 0.05, 0.05));
-        // The first substitution is carried alone, so nothing is refuted.
-        assert!(!alone.refutes_alone(0, 0.05, 0.05));
-        // On 23 molecules, 0.95^23 is about 0.31: absence is not evidence.
-        let few = AloneOnMolecules {
-            alone: vec![8, 0],
-            spanning: 23,
+    fn in_a_row_of_three_a_pair_that_travels_together_is_not_trans() {
+        let patterns = vec![
+            (vec![true, true, false], 40),
+            (vec![false, false, true], 40),
+            (vec![false, false, false], 20),
+        ];
+        let arrangement = Arrangement::from_patterns(&patterns, 3).expect("molecules");
+        assert_eq!(arrangement.partly, 40);
+        assert_eq!(
+            CodonPhase::classify(Some(arrangement), codon_linkage(&patterns, 3), 0.5, 0.05),
+            Some(CodonPhase::Unresolved)
+        );
+    }
+
+    #[test]
+    fn a_residue_is_absent_only_on_enough_molecules() {
+        let residues = |pairs: &[(char, usize)], spanning: usize| CodonResidues {
+            molecules: pairs.iter().copied().collect(),
+            spanning,
         };
-        assert!(!few.refutes_alone(1, 0.05, 0.05));
-        // A floor of zero asks for nothing and so refutes nothing.
-        assert!(!alone.refutes_alone(1, 0.0, 0.05));
+        let many = residues(&[('L', 35), ('S', 34), ('P', 20), ('A', 4)], 93);
+        // 0.95^93 is under 0.01: no Val on 93 molecules is evidence.
+        assert!(many.absent('V', 0.05, 0.05));
+        assert!(!many.absent('S', 0.05, 0.05));
+        // On 23 molecules, 0.95^23 is about 0.31: absence is not evidence.
+        let few = residues(&[('L', 9), ('S', 8), ('P', 5), ('A', 1)], 23);
+        assert!(!few.absent('V', 0.05, 0.05));
+        // A floor of zero asks for nothing and so finds nothing absent.
+        assert!(!many.absent('V', 0.0, 0.05));
     }
 }

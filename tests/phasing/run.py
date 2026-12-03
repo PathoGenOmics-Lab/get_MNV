@@ -338,22 +338,34 @@ def run_linkage_case(both: int, first: int, second: int, neither: int, work: Pat
         else:
             if abs(parsed - want_p) > 1e-3 * max(want_p, 1e-12):
                 problems.append(f"{name}: Haplotype LD p expected {want_p:.3e}, got {got_p}")
-    want_phase = expected_phase(want_d, want_p)
+    want_phase = expected_phase(both, first, second, neither, want_d, want_p)
     got_phase = row.get("Codon Phase", "<absent>")
     if got_phase != want_phase:
         problems.append(f"{name}: Codon Phase expected {want_phase}, got {got_phase}")
     return problems
 
 
-def expected_phase(d_prime: str, p_value: float | None) -> str:
-    """The Codon Phase the default thresholds (0.5, 0.05) give for a linkage."""
-    if d_prime == MISSING or p_value is None:
+def expected_phase(
+    both: int, first: int, second: int, neither: int, d_prime: str, p_value: float | None
+) -> str:
+    """The Codon Phase of a mixture of molecules at the default thresholds
+    (0.5, 0.05): read from the molecules, with D' confirming.
+
+    cis when no molecule carries one substitution without the other, which a
+    clonal double mutant is even though its D' is undefined; trans when no
+    molecule carries both and each is on molecules of its own; unresolved for
+    anything else the molecules show, double mutants beside single ones among
+    them, where D' can still be -1.
+    """
+    if both + first + second + neither == 0:
         return MISSING
-    d = float(d_prime)
-    if d >= 0.5 and p_value <= 0.05:
-        return "cis"
-    if d <= -0.5 and p_value <= 0.05:
-        return "trans"
+    linked = d_prime != MISSING and p_value is not None
+    if both and not first and not second:
+        if not linked or (float(d_prime) >= 0.5 and p_value <= 0.05):
+            return "cis"
+    if not both and first and second and linked:
+        if float(d_prime) <= -0.5 and p_value <= 0.05:
+            return "trans"
     return "unresolved"
 
 
@@ -419,11 +431,14 @@ def run_third_allele_case(scale: int, work: Path) -> list[str]:
     29C>T never appears with 28 at reference, so its per-SNV codon GTT (Val)
     is on no molecule. The row pairing 28G>T with 29C>T is trans, and there a
     molecule with CTT lacks 28G>T, so `D'` against that row's alternates cannot
-    see that Val is absent; counting the molecules with the rest of the row at
-    reference can, once there are enough of them for the absence to mean
-    something. At full depth (93 molecules) Val must be withheld from every
-    row; at a quarter of it (23) the absence is not evidence and the trans
-    row must still list it.
+    see that Val is absent; reading the codon's three bases on each molecule
+    and asking for Val can, once there are enough molecules for the absence to
+    mean something. At full depth (93 molecules) Val must be withheld from
+    every row. At a quarter of it (23) the absence is not evidence yet, but the
+    row pairing 28G>C with 29C>T shows 29C>T always with 28G>C, and a
+    substitution's own reading is one codon whichever row it is on, so Val must
+    be withheld from every row there too: the two rows used to disagree about
+    it.
     """
     counts = {"leu": 35, "ser": 34, "pro": 20, "ref": 4}
     counts = {k: max(1, round(v * scale / 4)) for k, v in counts.items()}
@@ -457,19 +472,18 @@ def run_third_allele_case(scale: int, work: Path) -> list[str]:
     codon_rows = [r for r in rows if r.get("Positions") == "28, 29"]
     trans = [r for r in codon_rows if r.get("AA Changes") == "Ala10Phe"]
     if len(codon_rows) != 2 or len(trans) != 1:
-        return [f"{name}: expected the cis and the trans row, got "
+        return [f"{name}: expected the Ala10Leu and the Ala10Phe rows, got "
                 f"{[r.get('AA Changes') for r in codon_rows]}"]
     listed = [r["AA Changes"] for r in codon_rows if "Ala10Val" in r.get("Catalogue", "")]
-    if scale == 4:
-        if listed:
-            return [f"{name}: Ala10Val is on no molecule but is listed in {listed}"]
-        if "Ala10Val" not in trans[0].get("Catalogue Withheld", ""):
-            return [f"{name}: Ala10Val not withheld in the trans row: "
-                    f"{trans[0].get('Catalogue Withheld')}"]
-    elif "Ala10Val" not in trans[0].get("Catalogue", ""):
-        return [f"{name}: with {sum(counts.values())} molecules the absence is not evidence, "
-                f"so the trans row should still list Ala10Val; got "
-                f"{trans[0].get('Catalogue')} / {trans[0].get('Catalogue Withheld')}"]
+    if listed:
+        return [f"{name}: Ala10Val is on no molecule but is listed in {listed}"]
+    kept = [
+        f"{r.get('AA Changes')}: {r.get('Catalogue Withheld')}"
+        for r in codon_rows
+        if "Ala10Val" not in r.get("Catalogue Withheld", "")
+    ]
+    if kept:
+        return [f"{name}: Ala10Val not withheld in every row: {kept}"]
     return []
 
 

@@ -237,6 +237,12 @@ pub(super) fn apply_read_summary(variant: &mut VariantInfo, summary: ReadCountSu
     // alleles on 90% of molecules each meet on 81% of them by arithmetic alone.
     variant.annotations.linkage =
         variants::linkage::codon_linkage(&summary.haplotype_patterns, variant.positions.len());
+    // How the substitutions sit on those molecules, which is what the codon
+    // phase says; D' only confirms it.
+    variant.annotations.arrangement = variants::linkage::Arrangement::from_patterns(
+        &summary.haplotype_patterns,
+        variant.positions.len(),
+    );
 }
 
 pub(super) fn variant_allele_key(variant: &VariantInfo) -> Option<(usize, String, String)> {
@@ -648,8 +654,12 @@ pub(super) fn append_supported_phased_indel_haplotypes(
             // way as for a codon MNV and over the same molecules its counts come
             // from. Asked about the variants this row carries, not the whole
             // window, since that is what the row claims.
-            candidate.annotations.linkage = variants::linkage::codon_linkage(
-                &variants::linkage::restricted_to(&window_patterns, &carried_indices),
+            let carried_patterns =
+                variants::linkage::restricted_to(&window_patterns, &carried_indices);
+            candidate.annotations.linkage =
+                variants::linkage::codon_linkage(&carried_patterns, carried_indices.len());
+            candidate.annotations.arrangement = variants::linkage::Arrangement::from_patterns(
+                &carried_patterns,
                 carried_indices.len(),
             );
             let reads = haplotype.reads;

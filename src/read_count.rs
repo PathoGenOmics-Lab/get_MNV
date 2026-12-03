@@ -18,7 +18,8 @@ mod phasing;
 
 pub use cache::{build_region_observation_cache, count_reads_from_cache, RegionObservationCache};
 pub use codon_reading::{
-    read_codon_triplets, read_position_bases, CodonReadRequest, CodonTriplets, PositionBases,
+    read_codon_triplets, read_position_bases, CodonReadRequest, CodonTriplets, FrameIndel,
+    PositionBases, PositionRequest,
 };
 pub use haplotype::{
     observe_local_haplotypes, LocalHaplotypeObservations, LocalHaplotypeRequest, LocalVariant,

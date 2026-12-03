@@ -205,7 +205,7 @@ fn run_single(
 
         if let Some(writer) = catalogue_codon_writer.as_mut() {
             for allele in
-                processing::read_catalogue_codons(args, contig, &parsed, genetic_code, run)?
+                processing::read_catalogue_codons(args, contig, &parsed, genetic_code, run, true)?
             {
                 crate::variants::catalogue_codons::write_allele(writer, &allele)?;
             }
@@ -257,6 +257,24 @@ fn run_single(
 
     if let Some(writer) = vcf_writer.as_mut() {
         writer.flush()?;
+    }
+    // The codons of contigs the variant input has no record on, a plasmid or a
+    // second chromosome the caller reported nothing for: what the molecules
+    // carry there is the point of reading them, whatever was called.
+    if let Some(writer) = catalogue_codon_writer.as_mut() {
+        let mut uncalled: Vec<&String> = parsed
+            .references
+            .keys()
+            .filter(|contig| !parsed.contigs.contains(contig))
+            .collect();
+        uncalled.sort();
+        for contig in uncalled {
+            for allele in
+                processing::read_catalogue_codons(args, contig, &parsed, genetic_code, run, false)?
+            {
+                crate::variants::catalogue_codons::write_allele(writer, &allele)?;
+            }
+        }
     }
     if let Some(mut writer) = catalogue_codon_writer.take() {
         std::io::Write::flush(&mut writer)?;
@@ -731,6 +749,16 @@ pub fn run_with_progress(
     if args.read_catalogue_codons && (args.bam_file.is_none() || args.catalogue.is_none()) {
         return Err(AppError::config(
             "--read-catalogue-codons reads the codons a --catalogue names from a --bam, so it needs both",
+        ));
+    }
+    // One BAM is one sample's molecules. Written once per sample of a cohort,
+    // its codons appeared in the table of every sample, a sample whose VCF
+    // carries nothing included.
+    if args.read_catalogue_codons && args.sample.as_deref() == Some("all") {
+        return Err(AppError::config(
+            "--read-catalogue-codons reads the molecules of one --bam, which a --sample all cohort \
+             would credit to every sample: run it once for the sample the BAM belongs to, with \
+             --sample <name>",
         ));
     }
     if !(0.0..=1.0).contains(&args.catalogue_codon_min_freq) {

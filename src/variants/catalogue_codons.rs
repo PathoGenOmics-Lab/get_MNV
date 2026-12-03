@@ -31,22 +31,28 @@ pub struct CatalogueCodon {
     pub entries: Vec<usize>,
 }
 
-/// The protein position a change names, when it names exactly one residue
-/// replaced by another (or itself, or a stop): `Asp94Gly`, `Gln445*`,
-/// `Ser450Ser`. `None` for frameshifts, start loss, indels and ranges, which a
-/// single codon cannot answer.
+/// The protein position a change names, when it names what one codon gives:
+/// a residue replaced by another, by itself or by a stop (`Asp94Gly`,
+/// `Gln445*`, `Ser450Ser`), a stop replaced by a residue (`*187Arg`, a lost
+/// stop), or a start that is lost (`Met1?`). `None` for frameshifts, indels and
+/// ranges, which a single codon cannot answer.
 pub fn single_residue_position(change: &str) -> Option<usize> {
-    let residue: String = change
-        .chars()
-        .take_while(char::is_ascii_alphabetic)
-        .collect();
-    if residue.len() != 3 {
+    let residue = if change.starts_with('*') {
+        "*".to_string()
+    } else {
+        change
+            .chars()
+            .take_while(char::is_ascii_alphabetic)
+            .collect::<String>()
+    };
+    if residue != "*" && residue.len() != 3 {
         return None;
     }
     let rest = &change[residue.len()..];
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     let tail = &rest[digits.len()..];
     let replaced = tail == "*"
+        || tail == "?"
         || (tail.len() == 3
             && tail.chars().next().is_some_and(|c| c.is_ascii_uppercase())
             && tail.chars().skip(1).all(|c| c.is_ascii_lowercase()));
@@ -54,6 +60,39 @@ pub fn single_residue_position(change: &str) -> Option<usize> {
         return None;
     }
     digits.parse().ok().filter(|&n| n > 0)
+}
+
+/// The coding-strand codon of genomic `bases` read in the ribosome's order.
+pub fn coding_codon(gene: &Gene, bases: &[u8]) -> Option<[u8; 3]> {
+    let bases = <[u8; 3]>::try_from(bases).ok()?;
+    Some(match gene.strand {
+        Strand::Plus => bases,
+        Strand::Minus => bases.map(complement),
+    })
+}
+
+/// The residue a coding-strand codon gives at protein position `codon` of
+/// `gene`, whose reference codon there is `reference`. The first codon of a
+/// gene that starts the protein is read as an initiator, as the main table
+/// reads it: Met for any of the table's initiation codons, and `?`, a lost
+/// start, for a codon that replaces an initiator with neither one nor a stop.
+pub fn codon_residue(
+    gene: &Gene,
+    codon: usize,
+    bases: [u8; 3],
+    reference: [u8; 3],
+    genetic_code: GeneticCode,
+) -> char {
+    if codon != 1 || !gene.starts_protein() {
+        return genetic_code.translate(&bases);
+    }
+    let residue = genetic_code.translate_initiator(&bases);
+    let lost = genetic_code.translate_initiator(&reference) == 'M' && !matches!(residue, 'M' | '*');
+    if lost {
+        '?'
+    } else {
+        residue
+    }
 }
 
 /// Every codon the catalogue's protein entries name in these genes, once each,
@@ -75,7 +114,9 @@ pub fn catalogue_codons(catalogue: &Catalogue, genes: &[Gene]) -> Vec<CatalogueC
             let numbering = numberings
                 .entry(gene_index)
                 .or_insert_with(|| CodingNumbering::of(gene));
-            let first = codon * 3 - 2;
+            let Some(first) = codon.checked_mul(3).map(|n| n - 2) else {
+                continue;
+            };
             let (Some(a), Some(b), Some(c)) = (
                 numbering.genomic(first),
                 numbering.genomic(first + 1),
@@ -132,10 +173,10 @@ fn complement(base: u8) -> u8 {
 }
 
 fn residue_name(residue: char) -> &'static str {
-    if residue == '*' {
-        "Ter"
-    } else {
-        crate::utils::aa_three_letter(residue)
+    match residue {
+        '*' => "Ter",
+        '?' => "?",
+        _ => crate::utils::aa_three_letter(residue),
     }
 }
 
@@ -159,12 +200,6 @@ pub fn codon_alleles(
     catalogue: &Catalogue,
     floor: AlleleFloor,
 ) -> Vec<CodonAllele> {
-    let coding = |genomic: [u8; 3]| -> [u8; 3] {
-        match gene.strand {
-            Strand::Plus => genomic,
-            Strand::Minus => genomic.map(complement),
-        }
-    };
     let reference_bytes = reference.as_bytes();
     let Some(reference_genomic) = codon
         .positions
@@ -178,15 +213,29 @@ pub fn codon_alleles(
     else {
         return Vec::new();
     };
-    let reference_codon = coding([
-        reference_genomic[0],
-        reference_genomic[1],
-        reference_genomic[2],
-    ]);
-    let reference_residue = genetic_code.translate(&reference_codon);
+    let Some(reference_codon) = coding_codon(gene, &reference_genomic) else {
+        return Vec::new();
+    };
+    let reference_residue = codon_residue(
+        gene,
+        codon.codon,
+        reference_codon,
+        reference_codon,
+        genetic_code,
+    );
     let mut alleles: Vec<CodonAllele> = Vec::new();
-    for (genomic, &molecules) in &triplets.counts {
-        let allele = coding(*genomic);
+    let in_frame = triplets
+        .counts
+        .iter()
+        .map(|(genomic, &count)| (genomic, count, false));
+    let shifted = triplets
+        .shifted
+        .iter()
+        .map(|(genomic, &count)| (genomic, count, true));
+    for (genomic, molecules, frameshifted) in in_frame.chain(shifted) {
+        let Some(allele) = coding_codon(gene, genomic) else {
+            continue;
+        };
         if allele == reference_codon || triplets.spanning == 0 {
             continue;
         }
@@ -194,15 +243,24 @@ pub fn codon_alleles(
         if molecules < floor.min_molecules || frequency < floor.min_frequency {
             continue;
         }
-        let residue = genetic_code.translate(&allele);
-        let aa_change = format!(
+        let residue = codon_residue(gene, codon.codon, allele, reference_codon, genetic_code);
+        let change = format!(
             "{}{}{}",
             residue_name(reference_residue),
             codon.codon,
             residue_name(residue)
         );
-        let normalized = normalize_protein(&aa_change);
-        let premature_stop = residue == '*' && reference_residue != '*';
+        // A molecule carrying a frame-shifting indel upstream reads these bases
+        // in another frame: they are not this codon, and its protein is lost.
+        // The main table writes such a codon `(fs)` and matches only `LoF`.
+        let (aa_change, normalized) = if frameshifted {
+            (format!("{change} (fs)"), None)
+        } else {
+            (change.clone(), normalize_protein(&change))
+        };
+        let lost = frameshifted
+            || (residue == '*' && reference_residue != '*')
+            || (residue == '?' && reference_residue != '?');
         let matched = codon
             .entries
             .iter()
@@ -212,8 +270,7 @@ pub fn codon_alleles(
                 _ => false,
             })
             .chain(catalogue.entries.iter().filter(|entry| {
-                premature_stop
-                    && entry.variant == CatalogueVariant::LossOfFunction
+                lost && entry.variant == CatalogueVariant::LossOfFunction
                     && gene_matches(&gene.name, &entry.gene)
             }))
             .map(|entry| {
@@ -244,6 +301,7 @@ pub fn codon_alleles(
         b.molecules
             .cmp(&a.molecules)
             .then(a.codon_allele.cmp(&b.codon_allele))
+            .then(a.aa_change.cmp(&b.aa_change))
     });
     alleles
 }
@@ -330,7 +388,10 @@ mod tests {
         assert_eq!(single_residue_position("Gln445*"), Some(445));
         assert_eq!(single_residue_position("Ser450Ser"), Some(450));
         assert_eq!(single_residue_position("Ala11fs"), None);
-        assert_eq!(single_residue_position("Met1?"), None);
+        // A lost start and a lost stop are what codon 1 and the stop codon
+        // give, and the catalogue names them.
+        assert_eq!(single_residue_position("Met1?"), Some(1));
+        assert_eq!(single_residue_position("*187Arg"), Some(187));
         assert_eq!(single_residue_position("Asp94"), None);
     }
 
@@ -373,6 +434,7 @@ mod tests {
         let codon = &catalogue_codons(&catalogue, &genes)[0];
         let triplets = CodonTriplets {
             counts: BTreeMap::from([(*b"GAC", 80), (*b"GGC", 12), (*b"AAC", 8)]),
+            shifted: BTreeMap::new(),
             spanning: 100,
             partial: 3,
         };
@@ -415,6 +477,7 @@ mod tests {
         // C,C,G complements to GGC (Gly).
         let triplets = CodonTriplets {
             counts: BTreeMap::from([(*b"CTG", 95), (*b"CCG", 4), (*b"CAG", 1)]),
+            shifted: BTreeMap::new(),
             spanning: 100,
             partial: 0,
         };

@@ -919,7 +919,7 @@ pub(crate) fn write_info_header(
     )?;
     writeln!(
         writer,
-        "##INFO=<ID=CPHASE,Number=1,Type=String,Description=\"Arrangement of the codon's substitutions on the molecules, read from LD and LDP with the phase-conflict thresholds: cis (one molecule carries them all, read the codon as one change), trans (they sit on different molecules, read each on its own) or unresolved\">"
+        "##INFO=<ID=CPHASE,Number=1,Type=String,Description=\"Arrangement of the codon's substitutions on the molecules that read them all, confirmed by LD and LDP with the phase-conflict thresholds: cis (no molecule carries one without the others, read the codon as one change), trans (no molecule carries more than one, read each on its own unless CATW says one travels with a change outside the row) or unresolved (both arrangements present, a substitution on no molecule, or too few molecules); absent for a row of one variant or when no molecule read every position\">"
     )?;
     writeln!(
         writer,
@@ -955,7 +955,7 @@ pub(crate) fn write_info_header(
     )?;
     writeln!(
         writer,
-        "##INFO=<ID=CATW,Number=1,Type=String,Description=\"--catalogue entries withheld because no read carries the reading they match through: the reads put the codon's substitutions on different molecules, or a substitution always with the rest. Only with --bam; percent-encoded per the VCF spec\">"
+        "##INFO=<ID=CATW,Number=1,Type=String,Description=\"--catalogue entries withheld because no molecule carries the readings they match through: the codon's substitutions on different molecules, a substitution always with the rest or with another change at the codon, or the amino acid on no molecule at that codon. Only with --bam; percent-encoded per the VCF spec\">"
     )?;
     writeln!(
         writer,
