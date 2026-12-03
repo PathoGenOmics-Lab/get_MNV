@@ -74,6 +74,9 @@ fn base_args() -> Args {
         keep_unphased_codon_matches: false,
         phase_conflict_dprime: 0.5,
         phase_conflict_p: 0.05,
+        read_catalogue_codons: false,
+        catalogue_codon_min_freq: 0.05,
+        catalogue_codon_min_reads: 3,
         convert: false,
         both: false,
         output_dir: None,
@@ -131,6 +134,18 @@ fn write_synthetic_bam_q(
     reads: &[SyntheticRead],
     quality: Option<u8>,
 ) {
+    let placed: Vec<(usize, &SyntheticRead)> = reads.iter().map(|read| (0, read)).collect();
+    write_synthetic_bam_on(path, &[("chr1", reference_len)], &placed, quality);
+}
+
+/// A synthetic BAM over several contigs, each read placed on the contig of the
+/// index it comes with.
+fn write_synthetic_bam_on(
+    path: &Path,
+    contigs: &[(&str, usize)],
+    reads: &[(usize, &SyntheticRead)],
+    quality: Option<u8>,
+) {
     use noodles::core::Position;
     use noodles::sam::{
         self,
@@ -158,19 +173,22 @@ fn write_synthetic_bam_q(
                 .build()
                 .expect("synthetic BAM header"),
         )
-        .add_reference_sequence(
-            "chr1",
-            Map::<ReferenceSequence>::new(
-                NonZeroUsize::new(reference_len).expect("non-empty reference"),
-            ),
-        )
         .build();
+    let mut header = header;
+    for (name, length) in contigs {
+        header.reference_sequences_mut().insert(
+            (*name).into(),
+            Map::<ReferenceSequence>::new(NonZeroUsize::new(*length).expect("non-empty reference")),
+        );
+    }
+    let mut reads = reads.to_vec();
+    reads.sort_by_key(|(contig, read)| (*contig, read.start));
 
     let file = fs::File::create(path).expect("create synthetic BAM");
     let mut writer = noodles::bam::io::Writer::new(file);
     writer.write_header(&header).expect("write BAM header");
 
-    for read in reads {
+    for (contig, read) in reads {
         let cigar = parse_test_cigar(read.cigar);
         assert_eq!(
             cigar.read_length(),
@@ -185,7 +203,7 @@ fn write_synthetic_bam_q(
         let record = RecordBuf::builder()
             .set_name(read.name)
             .set_flags(Flags::empty())
-            .set_reference_sequence_id(0)
+            .set_reference_sequence_id(contig)
             .set_alignment_start(Position::try_from(read.start).expect("alignment start"))
             .set_mapping_quality(MappingQuality::new(60).expect("mapping quality"))
             .set_cigar(cigar)
@@ -1804,6 +1822,9 @@ chr1\t300\t.\tG\tA\t.\tPASS\t.\tGT:DP\t1/1:25\t1/1:30
         keep_unphased_codon_matches: false,
         phase_conflict_dprime: 0.5,
         phase_conflict_p: 0.05,
+        read_catalogue_codons: false,
+        catalogue_codon_min_freq: 0.05,
+        catalogue_codon_min_reads: 3,
         convert: false,
         both: false,
         output_dir: Some(tmp.to_string_lossy().into()),
@@ -1897,6 +1918,9 @@ chr1\t100\t.\tA\tT\t.\tPASS\t.\tGT:DP\t1/1:20\t0/0:15
         keep_unphased_codon_matches: false,
         phase_conflict_dprime: 0.5,
         phase_conflict_p: 0.05,
+        read_catalogue_codons: false,
+        catalogue_codon_min_freq: 0.05,
+        catalogue_codon_min_reads: 3,
         convert: false,
         both: false,
         output_dir: Some(tmp.to_string_lossy().into()),
@@ -1981,6 +2005,9 @@ chr1\t100\t.\tA\tT\t.\tPASS\t.\tGT\t1/1
         keep_unphased_codon_matches: false,
         phase_conflict_dprime: 0.5,
         phase_conflict_p: 0.05,
+        read_catalogue_codons: false,
+        catalogue_codon_min_freq: 0.05,
+        catalogue_codon_min_reads: 3,
         convert: false,
         both: false,
         output_dir: Some(tmp.to_string_lossy().into()),
@@ -2069,6 +2096,9 @@ chr1\t100\t.\tA\tT\t.\tPASS\t.
         keep_unphased_codon_matches: false,
         phase_conflict_dprime: 0.5,
         phase_conflict_p: 0.05,
+        read_catalogue_codons: false,
+        catalogue_codon_min_freq: 0.05,
+        catalogue_codon_min_reads: 3,
         convert: false,
         both: false,
         output_dir: Some(tmp.to_string_lossy().into()),
@@ -2413,6 +2443,9 @@ fn test_invalid_translation_table_fails() {
         keep_unphased_codon_matches: false,
         phase_conflict_dprime: 0.5,
         phase_conflict_p: 0.05,
+        read_catalogue_codons: false,
+        catalogue_codon_min_freq: 0.05,
+        catalogue_codon_min_reads: 3,
         convert: false,
         both: false,
         translation_table: 99, // invalid
@@ -2483,6 +2516,9 @@ fn test_translation_table_1_standard() {
         keep_unphased_codon_matches: false,
         phase_conflict_dprime: 0.5,
         phase_conflict_p: 0.05,
+        read_catalogue_codons: false,
+        catalogue_codon_min_freq: 0.05,
+        catalogue_codon_min_reads: 3,
         convert: false,
         both: false,
         translation_table: 1, // Standard
@@ -2568,6 +2604,9 @@ fn test_empty_vcf_no_records() {
         keep_unphased_codon_matches: false,
         phase_conflict_dprime: 0.5,
         phase_conflict_p: 0.05,
+        read_catalogue_codons: false,
+        catalogue_codon_min_freq: 0.05,
+        catalogue_codon_min_reads: 3,
         convert: false,
         both: false,
         translation_table: 11,
@@ -2658,6 +2697,9 @@ fn test_truncated_vcf_record() {
         keep_unphased_codon_matches: false,
         phase_conflict_dprime: 0.5,
         phase_conflict_p: 0.05,
+        read_catalogue_codons: false,
+        catalogue_codon_min_freq: 0.05,
+        catalogue_codon_min_reads: 3,
         convert: false,
         both: false,
         translation_table: 11,
@@ -2749,6 +2791,9 @@ fn test_vcf_no_header() {
         keep_unphased_codon_matches: false,
         phase_conflict_dprime: 0.5,
         phase_conflict_p: 0.05,
+        read_catalogue_codons: false,
+        catalogue_codon_min_freq: 0.05,
+        catalogue_codon_min_reads: 3,
         convert: false,
         both: false,
         translation_table: 11,
@@ -2836,6 +2881,9 @@ fn test_error_json_written_on_failure() {
         keep_unphased_codon_matches: false,
         phase_conflict_dprime: 0.5,
         phase_conflict_p: 0.05,
+        read_catalogue_codons: false,
+        catalogue_codon_min_freq: 0.05,
+        catalogue_codon_min_reads: 3,
         convert: false,
         both: false,
         translation_table: 11,
@@ -5903,5 +5951,800 @@ fn test_e2e_a_phase_skipped_base_is_reported_without_an_amino_acid() {
         "a base whose codon this row does spell out keeps its amino acid: {annotated:?}"
     );
 
+    fs::remove_dir_all(&tmp).ok();
+}
+
+/// Rows of an output table, each keyed by its column header.
+type Rows = Vec<HashMap<String, String>>;
+
+/// One synthetic run with `--bam` and `--catalogue`: contigs as (name,
+/// sequence), a TSV gene table, VCF records, molecules as (contig index, start,
+/// CIGAR, sequence, count) and a catalogue. Returns the main table's rows and,
+/// when `codons` is set, the rows of the `--read-catalogue-codons` table.
+fn run_molecule_case(
+    name: &str,
+    contigs: &[(&str, &str)],
+    genes: &str,
+    records: &[&str],
+    molecules: &[(usize, usize, &str, String, usize)],
+    catalogue: &str,
+    codons: bool,
+) -> (Rows, Rows) {
+    let fragments: Vec<Fragment> = molecules
+        .iter()
+        .map(|(contig, start, cigar, sequence, count)| {
+            (vec![(*contig, *start, *cigar, sequence.clone())], *count)
+        })
+        .collect();
+    let bam_contigs: Vec<&str> = contigs.iter().map(|(contig, _)| *contig).collect();
+    run_fragment_case(
+        MoleculeCase {
+            name,
+            contigs,
+            genes,
+            records,
+            catalogue,
+            codons,
+        },
+        &bam_contigs,
+        &fragments,
+    )
+}
+
+/// The inputs of a [`run_molecule_case`] run other than its reads.
+struct MoleculeCase<'a> {
+    name: &'a str,
+    contigs: &'a [(&'a str, &'a str)],
+    genes: &'a str,
+    records: &'a [&'a str],
+    catalogue: &'a str,
+    codons: bool,
+}
+
+/// One fragment's reads as (contig index, start, CIGAR, sequence), all under
+/// one name, and how many such fragments there are.
+type Fragment<'a> = (Vec<(usize, usize, &'a str, String)>, usize);
+
+/// [`run_molecule_case`] with fragments of several reads, the mates of one
+/// fragment sharing a name, and a BAM whose header names only `bam_contigs`.
+fn run_fragment_case(
+    case: MoleculeCase<'_>,
+    bam_contigs: &[&str],
+    fragments: &[Fragment<'_>],
+) -> (Rows, Rows) {
+    let MoleculeCase {
+        name,
+        contigs,
+        genes,
+        records,
+        catalogue,
+        codons,
+    } = case;
+    let tmp = temp_dir(name);
+    let fasta: String = contigs
+        .iter()
+        .map(|(contig, sequence)| format!(">{contig}\n{sequence}\n"))
+        .collect();
+    fs::write(tmp.join("ref.fa"), fasta).unwrap();
+    fs::write(tmp.join("genes.tsv"), genes).unwrap();
+    let header: String = contigs
+        .iter()
+        .map(|(contig, sequence)| format!("##contig=<ID={contig},length={}>\n", sequence.len()))
+        .collect();
+    fs::write(
+        tmp.join("calls.vcf"),
+        format!(
+            "##fileformat=VCFv4.2\n{header}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n{}\n",
+            records.join("\n")
+        ),
+    )
+    .unwrap();
+    fs::write(tmp.join("catalogue.tsv"), catalogue).unwrap();
+    let mut reads: Vec<(usize, SyntheticRead)> = Vec::new();
+    for (index, (mates, count)) in fragments.iter().enumerate() {
+        let mates: Vec<(usize, usize, &'static str, &'static str)> = mates
+            .iter()
+            .map(|(contig, start, cigar, sequence)| {
+                let cigar: &'static str = Box::leak(cigar.to_string().into_boxed_str());
+                let sequence: &'static str = Box::leak(sequence.clone().into_boxed_str());
+                (*contig, *start, cigar, sequence)
+            })
+            .collect();
+        for copy in 0..*count {
+            let name: &'static str = Box::leak(format!("m{index}_{copy}").into_boxed_str());
+            for &(contig, start, cigar, sequence) in &mates {
+                reads.push((
+                    contig,
+                    SyntheticRead {
+                        name,
+                        start,
+                        cigar,
+                        sequence,
+                    },
+                ));
+            }
+        }
+    }
+    // The BAM numbers its contigs among those its header names.
+    let in_bam = |contig: usize| {
+        bam_contigs
+            .iter()
+            .position(|name| *name == contigs[contig].0)
+            .expect("a read on a contig the BAM header names")
+    };
+    let placed: Vec<(usize, &SyntheticRead)> = reads
+        .iter()
+        .map(|(contig, read)| (in_bam(*contig), read))
+        .collect();
+    let lengths: Vec<(&str, usize)> = bam_contigs
+        .iter()
+        .map(|name| {
+            let (_, sequence) = contigs
+                .iter()
+                .find(|(contig, _)| contig == name)
+                .expect("a BAM contig in the FASTA");
+            (*name, sequence.len())
+        })
+        .collect();
+    write_synthetic_bam_on(&tmp.join("reads.bam"), &lengths, &placed, Some(40));
+
+    let mut args = base_args();
+    args.vcf_file = Some(tmp.join("calls.vcf").to_string_lossy().into());
+    args.bam_file = Some(tmp.join("reads.bam").to_string_lossy().into());
+    args.fasta_file = tmp.join("ref.fa").to_string_lossy().into();
+    args.genes_file_tsv = Some(tmp.join("genes.tsv").to_string_lossy().into());
+    args.catalogue = Some(tmp.join("catalogue.tsv").to_string_lossy().into());
+    args.read_catalogue_codons = codons;
+    args.threads = Some(1);
+    args.output_dir = Some(tmp.to_string_lossy().into());
+    args.output_prefix = Some("case".to_string());
+    pipeline::run(&args).expect("run");
+    let rows = read_tsv_rows(&tmp.join("case.MNV.tsv"));
+    let codon_rows = if codons {
+        read_tsv_rows(&tmp.join("case.catalogue_codons.tsv"))
+    } else {
+        Vec::new()
+    };
+    fs::remove_dir_all(&tmp).ok();
+    (rows, codon_rows)
+}
+
+/// `sequence` with the bases at 1-based positions replaced.
+fn with_bases(sequence: &str, changes: &[(usize, char)]) -> String {
+    let mut bases: Vec<char> = sequence.chars().collect();
+    for &(position, base) in changes {
+        bases[position - 1] = base;
+    }
+    bases.into_iter().collect()
+}
+
+/// Codon Phase says what the molecules show: `cis` for a codon every molecule
+/// carries whole, where D' is undefined; `unresolved` when double mutants sit
+/// beside single ones, where D' is -1 all the same; `trans` only for two
+/// populations with no double mutant.
+#[test]
+fn test_e2e_codon_phase_is_read_from_the_molecules() {
+    let reference = "ATGAAATTTCCCGGGTAA";
+    let both = with_bases(reference, &[(4, 'G'), (5, 'C')]);
+    let first = with_bases(reference, &[(4, 'G')]);
+    let second = with_bases(reference, &[(5, 'C')]);
+    let phase = |name: &str, counts: [usize; 3]| -> String {
+        let molecules: Vec<(usize, usize, &str, String, usize)> = [&both, &first, &second]
+            .into_iter()
+            .zip(counts)
+            .filter(|(_, count)| *count > 0)
+            .map(|(sequence, count)| (0, 1, "18M", sequence.clone(), count))
+            .collect();
+        let (rows, _) = run_molecule_case(
+            name,
+            &[("chr1", reference)],
+            "gene1\t1\t18\t+\n",
+            &[
+                "chr1\t4\t.\tA\tG\t.\tPASS\t.",
+                "chr1\t5\t.\tA\tC\t.\tPASS\t.",
+            ],
+            &molecules,
+            "gene\tvariant\tlabel\ngene1\tp.Lys2Ala\tx\n",
+            false,
+        );
+        rows.iter()
+            .find(|row| row["Positions"] == "4, 5")
+            .unwrap_or_else(|| panic!("no codon row: {rows:?}"))["Codon Phase"]
+            .clone()
+    };
+    assert_eq!(phase("phase_clonal", [20, 0, 0]), "cis");
+    assert_eq!(phase("phase_mixed", [3, 7, 7]), "unresolved");
+    assert_eq!(phase("phase_trans", [0, 10, 10]), "trans");
+}
+
+/// Both readings of a codon can be refuted at once, and then a match both make
+/// is no more found than one either makes. Codon AAA with 4A>C and a second
+/// alternate at 6: the molecules carry CAT and AAG, so neither the codon CAG
+/// nor the per-SNV CAA, both Gln, is on any of them; nor is a stop when the
+/// codon and a base each spell one.
+#[test]
+fn test_e2e_a_match_no_molecule_carries_is_withheld_whichever_readings_make_it() {
+    let reference = "ATGAAATTTCCCGGGTAA";
+    let withheld = |name: &str, records: &[&str], one: &[(usize, char)], catalogue: &str| {
+        let (rows, _) = run_molecule_case(
+            name,
+            &[("chr1", reference)],
+            "gene1\t1\t18\t+\n",
+            records,
+            &[
+                (0, 1, "18M", with_bases(reference, one), 35),
+                (0, 1, "18M", with_bases(reference, &[(6, 'G')]), 35),
+                (0, 1, "18M", reference.to_string(), 10),
+            ],
+            catalogue,
+            false,
+        );
+        rows.into_iter()
+            .find(|row| row["Positions"] == "4, 6" && row["Base Changes"].ends_with('G'))
+            .unwrap_or_else(|| panic!("no 4/6G row"))
+    };
+    let gln = withheld(
+        "both_readings_gln",
+        &[
+            "chr1\t4\t.\tA\tC\t.\tPASS\t.",
+            "chr1\t6\t.\tA\tG\t.\tPASS\t.",
+            "chr1\t6\t.\tA\tT\t.\tPASS\t.",
+        ],
+        &[(4, 'C'), (6, 'T')],
+        "gene\tvariant\tlabel\ngene1\tp.Lys2Gln\tgln\n",
+    );
+    assert_eq!(gln["Catalogue"], "-", "{gln:?}");
+    assert!(
+        gln["Catalogue Withheld"].contains("codon and per-SNV readings"),
+        "{gln:?}"
+    );
+    let lof = withheld(
+        "both_readings_lof",
+        &[
+            "chr1\t4\t.\tA\tT\t.\tPASS\t.",
+            "chr1\t6\t.\tA\tG\t.\tPASS\t.",
+            "chr1\t6\t.\tA\tC\t.\tPASS\t.",
+        ],
+        &[(4, 'T'), (6, 'C')],
+        "gene\tvariant\tlabel\ngene1\tLoF\tlof\n",
+    );
+    assert_eq!(lof["Catalogue"], "-", "{lof:?}");
+    assert!(
+        lof["Catalogue Withheld"].contains("lof")
+            && lof["Catalogue Withheld"].contains("codon and per-SNV readings"),
+        "{lof:?}"
+    );
+}
+
+/// A catalogue entry names an amino acid, and a molecule can carry it on
+/// another codon. Codon GCT, row 4G>T, 5C>T, 6T>C: the per-SNV reading of 5C>T
+/// is GTT (Val), on no molecule, but the 40 GTC molecules carry Val too.
+#[test]
+fn test_e2e_an_amino_acid_carried_on_another_codon_is_not_withheld() {
+    let reference = "ATGGCTTTTCCCGGGTAA";
+    let (rows, _) = run_molecule_case(
+        "synonymous_val",
+        &[("chr1", reference)],
+        "gene1\t1\t18\t+\n",
+        &[
+            "chr1\t4\t.\tG\tT\t.\tPASS\t.",
+            "chr1\t5\t.\tC\tT\t.\tPASS\t.",
+            "chr1\t6\t.\tT\tC\t.\tPASS\t.",
+        ],
+        &[
+            (0, 1, "18M", with_bases(reference, &[(4, 'T')]), 40),
+            (
+                0,
+                1,
+                "18M",
+                with_bases(reference, &[(5, 'T'), (6, 'C')]),
+                40,
+            ),
+            (0, 1, "18M", reference.to_string(), 20),
+        ],
+        "gene\tvariant\tlabel\ngene1\tp.Ala2Val\tval\n",
+        false,
+    );
+    let row = rows
+        .iter()
+        .find(|row| row["Positions"] == "4, 5, 6")
+        .unwrap_or_else(|| panic!("no codon row: {rows:?}"));
+    assert!(
+        row["Catalogue"].contains("p.Ala2Val, per-SNV reading only"),
+        "{row:?}"
+    );
+    assert_eq!(row["Catalogue Withheld"], "-", "{row:?}");
+}
+
+/// A substitution's own reading is one codon whichever row it appears on, so
+/// the rows of a codon give it one verdict. Codon GCT with 4G>C, 4G>T and
+/// 5C>T, molecules CTT, TCT, CCT and the reference: 5C>T always travels with
+/// 4G>C, so its own reading GTT (Val) is on no molecule. The Ala2Leu row sees
+/// that from its own counts; the Ala2Phe row finds 5C>T without its 4G>T and,
+/// with too few molecules for the amino acid test, used to list Val. With too
+/// few molecules for `D'` on either row, both rows list it.
+#[test]
+fn test_e2e_rows_of_one_codon_agree_on_a_substitutions_own_reading() {
+    let reference = "ATGGCTTTTCCCGGGTAA";
+    let run = |name: &str, counts: [usize; 4]| {
+        let (rows, _) = run_molecule_case(
+            name,
+            &[("chr1", reference)],
+            "gene1\t1\t18\t+\n",
+            &[
+                "chr1\t4\t.\tG\tC\t.\tPASS\t.",
+                "chr1\t4\t.\tG\tT\t.\tPASS\t.",
+                "chr1\t5\t.\tC\tT\t.\tPASS\t.",
+            ],
+            &[
+                (
+                    0,
+                    1,
+                    "18M",
+                    with_bases(reference, &[(4, 'C'), (5, 'T')]),
+                    counts[0],
+                ),
+                (0, 1, "18M", with_bases(reference, &[(4, 'T')]), counts[1]),
+                (0, 1, "18M", with_bases(reference, &[(4, 'C')]), counts[2]),
+                (0, 1, "18M", reference.to_string(), counts[3]),
+            ],
+            "gene\tvariant\tlabel\ngene1\tp.Ala2Val\tval\n",
+            false,
+        );
+        let row = |change: &str| {
+            rows.iter()
+                .find(|row| row["Positions"] == "4, 5" && row["AA Changes"] == change)
+                .cloned()
+                .unwrap_or_else(|| panic!("no {change} row: {rows:?}"))
+        };
+        (row("Ala2Leu"), row("Ala2Phe"))
+    };
+
+    // 23 molecules: D' on the Ala2Leu row is evidence, the amino acid test
+    // (59 molecules at the defaults) is not.
+    let (leu, phe) = run("own_reading_shared", [9, 8, 5, 1]);
+    assert_eq!(phe["SNP Reads"], "8, 9", "5C>T apart from 4G>T: {phe:?}");
+    for row in [&leu, &phe] {
+        assert!(!row["Catalogue"].contains("p.Ala2Val"), "{row:?}");
+        assert!(row["Catalogue Withheld"].contains("p.Ala2Val"), "{row:?}");
+    }
+    assert!(
+        leu["Catalogue Withheld"]
+            .contains("no molecule carries this substitution without the rest"),
+        "{leu:?}"
+    );
+    assert!(
+        phe["Catalogue Withheld"]
+            .contains("no molecule carries this substitution without another change at this codon"),
+        "{phe:?}"
+    );
+
+    // 6 molecules: nothing is evidence, and both rows list Val.
+    let (leu, phe) = run("own_reading_shared_shallow", [2, 2, 1, 1]);
+    for row in [&leu, &phe] {
+        assert!(
+            row["Catalogue"].contains("p.Ala2Val, per-SNV reading only"),
+            "{row:?}"
+        );
+        assert_eq!(row["Catalogue Withheld"], "-", "{row:?}");
+    }
+}
+
+/// geneA and geneB: ATG, eight GCA, GAC at codon 10 (38-40), nineteen GCA and
+/// TAA at codon 30 (98-100), between ten Cs on each side.
+fn codon_reader_contig() -> String {
+    format!(
+        "{}ATG{}GAC{}TAA{}",
+        "C".repeat(10),
+        "GCA".repeat(8),
+        "GCA".repeat(19),
+        "C".repeat(10)
+    )
+}
+
+/// The codon reader reads what the molecules carry at every codon an entry
+/// names: on a contig the VCF has no record on, at the start codon (a lost
+/// start, `Met1?`, as the main table writes it) and at the stop codon (a lost
+/// stop).
+#[test]
+fn test_e2e_catalogue_codons_reads_both_ends_and_uncalled_contigs() {
+    let contig = codon_reader_contig();
+    let (_, codons) = run_molecule_case(
+        "codon_reader_ends",
+        &[("chr1", &contig), ("chr2", &contig)],
+        "geneA\t11\t100\t+\t.\tprotein_coding\tchr1\ngeneB\t11\t100\t+\t.\tprotein_coding\tchr2\n",
+        &["chr1\t39\t.\tA\tG\t.\tPASS\t."],
+        &[
+            (0, 1, "110M", with_bases(&contig, &[(39, 'G')]), 20),
+            (1, 1, "110M", with_bases(&contig, &[(12, 'C')]), 30),
+            (1, 1, "110M", with_bases(&contig, &[(39, 'G')]), 30),
+            (1, 1, "110M", with_bases(&contig, &[(98, 'C')]), 30),
+            (1, 1, "110M", contig.clone(), 10),
+        ],
+        "gene\tvariant\tlabel\n\
+         geneB\tp.Met1?\tstart\n\
+         geneB\tp.Asp10Gly\tasp\n\
+         geneB\tp.Ter30Gln\tstop\n",
+        true,
+    );
+    let found: Vec<(String, String, String, String)> = codons
+        .iter()
+        .filter(|row| row["Chromosome"] == "chr2")
+        .map(|row| {
+            (
+                row["Codon Allele"].clone(),
+                row["AA Change"].clone(),
+                row["Molecules"].clone(),
+                row["Catalogue"].clone(),
+            )
+        })
+        .collect();
+    let expected = |allele: &str, change: &str, catalogue: &str| {
+        (
+            allele.to_string(),
+            change.to_string(),
+            "30".to_string(),
+            catalogue.to_string(),
+        )
+    };
+    assert!(
+        found.contains(&expected("ACG", "Met1?", "start (geneB p.Met1?)")),
+        "{found:?}"
+    );
+    assert!(
+        found.contains(&expected("GGC", "Asp10Gly", "asp (geneB p.Asp10Gly)")),
+        "{found:?}"
+    );
+    assert!(
+        found.contains(&expected("CAA", "Ter30Gln", "stop (geneB p.Ter30Gln)")),
+        "{found:?}"
+    );
+}
+
+/// A molecule that carries a frame-shifting deletion the sample calls upstream
+/// reads codon 10's bases in another frame: its allele is written `(fs)` and
+/// matches only `LoF`, as the main table writes such a codon. An in-frame
+/// insertion beside the codon, before it or after it, leaves its triplet read.
+#[test]
+fn test_e2e_catalogue_codons_reads_the_frame_each_molecule_is_in() {
+    let contig = codon_reader_contig();
+    let changed = with_bases(&contig, &[(39, 'G')]);
+    let deleted: String = format!("{}{}", &changed[10..20], &changed[21..60]);
+    let (_, codons) = run_molecule_case(
+        "codon_reader_frame",
+        &[("chr1", &contig)],
+        "geneA\t11\t100\t+\n",
+        &[
+            "chr1\t20\t.\tGC\tG\t.\tPASS\t.",
+            "chr1\t39\t.\tA\tG\t.\tPASS\t.",
+        ],
+        &[
+            (0, 11, "10M1D39M", deleted, 50),
+            (0, 11, "50M", changed[10..60].to_string(), 50),
+        ],
+        "gene\tvariant\tlabel\ngeneA\tp.Asp10Gly\tasp\ngeneA\tLoF\tlof\n",
+        true,
+    );
+    let codon10: Vec<(String, String, String)> = codons
+        .iter()
+        .filter(|row| row["Codon"] == "10")
+        .map(|row| {
+            (
+                row["AA Change"].clone(),
+                row["Molecules"].clone(),
+                row["Catalogue"].clone(),
+            )
+        })
+        .collect();
+    assert!(
+        codon10.contains(&(
+            "Asp10Gly".to_string(),
+            "50".to_string(),
+            "asp (geneA p.Asp10Gly)".to_string()
+        )),
+        "{codon10:?}"
+    );
+    assert!(
+        codon10.contains(&(
+            "Asp10Gly (fs)".to_string(),
+            "50".to_string(),
+            "lof (geneA LoF)".to_string()
+        )),
+        "{codon10:?}"
+    );
+
+    let after: String = format!("{}AAA{}", &changed[10..40], &changed[40..60]);
+    let before: String = format!("{}AAA{}", &changed[10..37], &changed[37..60]);
+    let (_, codons) = run_molecule_case(
+        "codon_reader_insertions",
+        &[("chr1", &contig)],
+        "geneA\t11\t100\t+\n",
+        &["chr1\t39\t.\tA\tG\t.\tPASS\t."],
+        &[
+            (0, 11, "30M3I20M", after, 30),
+            (0, 11, "27M3I23M", before, 30),
+            (0, 11, "50M", contig[10..60].to_string(), 40),
+        ],
+        "gene\tvariant\tlabel\ngeneA\tp.Asp10Gly\tasp\n",
+        true,
+    );
+    let row = codons
+        .iter()
+        .find(|row| row["Codon"] == "10")
+        .unwrap_or_else(|| panic!("no codon 10: {codons:?}"));
+    assert_eq!(
+        (
+            row["Molecules"].as_str(),
+            row["Spanning Molecules"].as_str()
+        ),
+        ("60", "100"),
+        "{row:?}"
+    );
+}
+
+/// The codon alleles a codon reader run writes at codon 10, as (AA Change,
+/// Molecules, Catalogue), sorted.
+fn codon10_alleles(codons: &Rows) -> Vec<(String, String, String)> {
+    let mut found: Vec<(String, String, String)> = codons
+        .iter()
+        .filter(|row| row["Codon"] == "10")
+        .map(|row| {
+            (
+                row["AA Change"].clone(),
+                row["Molecules"].clone(),
+                row["Catalogue"].clone(),
+            )
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Codon 10 read as 50 molecules in frame and 50 shifted, both carrying
+/// Asp10Gly.
+fn half_shifted() -> Vec<(String, String, String)> {
+    vec![
+        (
+            "Asp10Gly".to_string(),
+            "50".to_string(),
+            "asp (geneA p.Asp10Gly)".to_string(),
+        ),
+        (
+            "Asp10Gly (fs)".to_string(),
+            "50".to_string(),
+            "lof (geneA LoF)".to_string(),
+        ),
+    ]
+}
+
+/// A molecule carries an indel only as the record writes it, as the main table
+/// counts its support. Two deletions called at one position, one base and two
+/// (or one base and three, in frame): a molecule deleting the longer one
+/// carries that one alone, and the frame it reads codon 10 in is that one's.
+#[test]
+fn test_e2e_catalogue_codons_take_an_indel_only_as_written() {
+    let contig = codon_reader_contig();
+    let changed = with_bases(&contig, &[(39, 'G')]);
+    let catalogue = "gene\tvariant\tlabel\ngeneA\tp.Asp10Gly\tasp\ngeneA\tLoF\tlof\n";
+    let run = |name: &str, longer: &str, deleted: usize| {
+        let cigar = format!("10M{deleted}D{}M", 40 - deleted);
+        let sequence = format!("{}{}", &changed[10..20], &changed[20 + deleted..60]);
+        let (_, codons) = run_molecule_case(
+            name,
+            &[("chr1", &contig)],
+            "geneA\t11\t100\t+\n",
+            &[
+                "chr1\t20\t.\tGC\tG\t.\tPASS\t.",
+                longer,
+                "chr1\t39\t.\tA\tG\t.\tPASS\t.",
+            ],
+            &[
+                (0, 11, cigar.as_str(), sequence, 50),
+                (0, 11, "50M", changed[10..60].to_string(), 50),
+            ],
+            catalogue,
+            true,
+        );
+        codon10_alleles(&codons)
+    };
+    // One base and two deleted would add up to a whole codon.
+    assert_eq!(
+        run(
+            "codon_reader_two_deletions",
+            "chr1\t20\t.\tGCA\tG\t.\tPASS\t.",
+            2
+        ),
+        half_shifted()
+    );
+    // One base and three, in frame, would add up to a shift.
+    assert_eq!(
+        run(
+            "codon_reader_in_frame_deletion",
+            "chr1\t20\t.\tGCAG\tG\t.\tPASS\t.",
+            3
+        ),
+        vec![(
+            "Asp10Gly".to_string(),
+            "100".to_string(),
+            "asp (geneA p.Asp10Gly)".to_string()
+        )]
+    );
+}
+
+/// Every frame shift the main table counts, the codon reader reads: one carried
+/// on the mate that does not reach the codon, an insertion written against the
+/// base after it, and a deletion that changes a base beside it.
+#[test]
+fn test_e2e_catalogue_codons_find_every_frame_shift_the_main_table_does() {
+    let contig = codon_reader_contig();
+    let changed = with_bases(&contig, &[(39, 'G')]);
+    let catalogue = "gene\tvariant\tlabel\ngeneA\tp.Asp10Gly\tasp\ngeneA\tLoF\tlof\n";
+    let genes = "geneA\t11\t100\t+\n";
+    let run = |name: &str, record: &str, fragments: &[Fragment<'_>]| {
+        let (_, codons) = run_fragment_case(
+            MoleculeCase {
+                name,
+                contigs: &[("chr1", &contig)],
+                genes,
+                records: &[record, "chr1\t39\t.\tA\tG\t.\tPASS\t."],
+                catalogue,
+                codons: true,
+            },
+            &["chr1"],
+            fragments,
+        );
+        codon10_alleles(&codons)
+    };
+
+    // The first mate reads 11-34 and the deletion of 21, the second 36-90 and
+    // codon 10.
+    let deleted = format!("{}{}", &changed[10..20], &changed[21..34]);
+    assert_eq!(
+        run(
+            "codon_reader_mates",
+            "chr1\t20\t.\tGC\tG\t.\tPASS\t.",
+            &[
+                (
+                    vec![
+                        (0, 11, "10M1D13M", deleted),
+                        (0, 36, "55M", changed[35..90].to_string()),
+                    ],
+                    50,
+                ),
+                (
+                    vec![
+                        (0, 11, "24M", changed[10..34].to_string()),
+                        (0, 36, "55M", changed[35..90].to_string()),
+                    ],
+                    50,
+                ),
+            ],
+        ),
+        half_shifted()
+    );
+
+    // `31 A>TA` is the T inserted after 30.
+    let inserted = format!("{}T{}", &changed[10..30], &changed[30..60]);
+    assert_eq!(
+        run(
+            "codon_reader_right_anchored",
+            "chr1\t31\t.\tA\tTA\t.\tPASS\t.",
+            &[
+                (vec![(0, 11, "20M1I30M", inserted)], 50),
+                (vec![(0, 11, "50M", changed[10..60].to_string())], 50),
+            ],
+        ),
+        half_shifted()
+    );
+
+    // `20 GCA>T`: 20G>T and the deletion of 21-22, two bases fewer.
+    let delins = format!("{}T{}", &changed[10..19], &changed[22..60]);
+    assert_eq!(
+        run(
+            "codon_reader_delins",
+            "chr1\t20\t.\tGCA\tT\t.\tPASS\t.",
+            &[
+                (vec![(0, 11, "10M2D38M", delins)], 50),
+                (vec![(0, 11, "50M", changed[10..60].to_string())], 50),
+            ],
+        ),
+        half_shifted()
+    );
+}
+
+/// Mates that disagree on an indel upstream leave the frame their molecule
+/// reads codon 10 in unknown, as mates that disagree on a base leave the base
+/// unread: the first mate deletes 21, the second reads 15-64 and the base there.
+#[test]
+fn test_e2e_catalogue_codons_leave_a_molecule_whose_mates_disagree_unread() {
+    let contig = codon_reader_contig();
+    let changed = with_bases(&contig, &[(39, 'G')]);
+    let deleted = format!("{}{}", &changed[10..20], &changed[21..34]);
+    let (_, codons) = run_fragment_case(
+        MoleculeCase {
+            name: "codon_reader_mates_disagree",
+            contigs: &[("chr1", &contig)],
+            genes: "geneA\t11\t100\t+\n",
+            records: &[
+                "chr1\t20\t.\tGC\tG\t.\tPASS\t.",
+                "chr1\t39\t.\tA\tG\t.\tPASS\t.",
+            ],
+            catalogue: "gene\tvariant\tlabel\ngeneA\tp.Asp10Gly\tasp\ngeneA\tLoF\tlof\n",
+            codons: true,
+        },
+        &["chr1"],
+        &[
+            (
+                vec![
+                    (0, 11, "10M1D13M", deleted),
+                    (0, 15, "50M", changed[14..64].to_string()),
+                ],
+                20,
+            ),
+            (vec![(0, 11, "50M", changed[10..60].to_string())], 30),
+        ],
+    );
+    let found: Vec<(&str, &str, &str, &str)> = codons
+        .iter()
+        .filter(|row| row["Codon"] == "10")
+        .map(|row| {
+            (
+                row["AA Change"].as_str(),
+                row["Molecules"].as_str(),
+                row["Spanning Molecules"].as_str(),
+                row["Partial Molecules"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(found, vec![("Asp10Gly", "30", "30", "20")], "{codons:?}");
+}
+
+/// A FASTA contig the reads were never aligned to has no molecules to read:
+/// its catalogue codons are skipped, and the run goes on.
+#[test]
+fn test_e2e_catalogue_codons_skip_a_contig_the_bam_does_not_name() {
+    let contig = codon_reader_contig();
+    let (rows, codons) = run_fragment_case(
+        MoleculeCase {
+            name: "codon_reader_unaligned_contig",
+            contigs: &[("chr1", &contig), ("chr2", &contig)],
+            genes: "geneA\t11\t100\t+\t.\tprotein_coding\tchr1\n\
+                    geneB\t11\t100\t+\t.\tprotein_coding\tchr2\n",
+            records: &["chr1\t39\t.\tA\tG\t.\tPASS\t."],
+            catalogue: "gene\tvariant\tlabel\n\
+                        geneA\tp.Asp10Gly\tasp\n\
+                        geneB\tp.Asp10Gly\taspB\n",
+            codons: true,
+        },
+        &["chr1"],
+        &[(vec![(0, 1, "110M", with_bases(&contig, &[(39, 'G')]))], 20)],
+    );
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let found: Vec<(&str, &str, &str)> = codons
+        .iter()
+        .map(|row| {
+            (
+                row["Chromosome"].as_str(),
+                row["AA Change"].as_str(),
+                row["Molecules"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(found, vec![("chr1", "Asp10Gly", "20")], "{codons:?}");
+}
+
+/// One BAM is one sample's molecules, so a cohort cannot have its codons
+/// written into every sample's table.
+#[test]
+fn test_e2e_catalogue_codons_are_refused_for_a_cohort() {
+    let tmp = temp_dir("codon_reader_cohort");
+    let mut args = base_args();
+    args.bam_file = Some(tmp.join("absent.bam").to_string_lossy().into());
+    args.catalogue = Some(tmp.join("absent.tsv").to_string_lossy().into());
+    args.read_catalogue_codons = true;
+    args.sample = Some("all".to_string());
+    args.output_dir = Some(tmp.to_string_lossy().into());
+    let error = pipeline::run(&args).expect_err("a cohort is refused");
+    assert!(error.to_string().contains("--sample all"), "{error}");
     fs::remove_dir_all(&tmp).ok();
 }

@@ -61,6 +61,7 @@ Main columns:
 | `MNV Phasing Support` | BAM-derived phasing (linkage) support: among the reads that observe *every* position of the codon and carry the least-supported constituent SNV, the fraction that also carry the full MNV haplotype. `1.0000` = perfect co-occurrence (a genuine haplotype); low values mean the SNVs largely fall on different molecules (a same-codon coincidence, not a real MNV). `0.0000` is a finding: reads did span the codon and none carried both. `-` means the question could not be answered: no `--bam`, a single SNV, or no read reaching across the codon (common when a codon straddles an intron and the fragments are shorter than the intron). |
 | `Haplotype LD` | Read-level linkage disequilibrium (`D'`) between the variants this row claims travel together, over the molecules that observed them. It covers both kinds of multi-variant row: a codon MNV and a local indel haplotype. A co-occurrence ratio cannot separate a haplotype from an accident of frequency: two substitutions on 90% of molecules each are found together on 81% of them by arithmetic alone, and the ratio calls that 0.9. `D'` measures the excess over what the two frequencies predict, normalised by the most it could have been. `+1` = they travel together as far as their frequencies allow, so the MNV is one haplotype. `~0` = they co-occur exactly as chance predicts, so they merely share a codon. `-1` = they exclude each other: both present, never on one molecule, which in a haploid population is two competing lineages rather than one variant. With three or more variants the weakest pair decides, since the row claims one molecule carries all of them. It answers a different question from the read count beside it: the count is how many molecules *are* this combination, while `D'` is whether its variants co-occur more than their own frequencies predict, so a haplotype carried by few molecules can still be perfectly linked and one carried by many can be a coincidence. `-` when no molecule observed the variants together, or when one of them is on every such molecule or none, which leaves nothing to correlate. Only present with `--bam`. |
 | `Haplotype LD p` | Two-tailed Fisher exact p-value for that table, so a `D'` of 1.0 from four molecules is not read as one from four hundred. `-` under the same conditions as the column above. Only present with `--bam`. See [Linkage](linkage.md). |
+| `Codon Phase` | How the row's variants sit on the molecules that read all of them, read from the molecules and confirmed by `D'` with the `--phase-conflict-dprime` and `--phase-conflict-p` thresholds (0.5 and 0.05). `cis`: no molecule carries one without the others, with `D'` at or above 0.5 where it is defined, so read the codon as one change and `AA Changes` is the allele; a codon every molecule carries whole is `cis`, though its `D'` is `-`. `trans`: no molecule carries more than one, each is on molecules of its own, and `D'` is at or below -0.5: two populations, so read each on its own (unless `Catalogue Withheld` says one always travels with a change outside the row), and the merged codon in `AA Changes` is on no molecule. `unresolved`: the molecules were read and are neither, as when double mutants sit beside single ones (where `D'` can still be -1), a variant is on no molecule, or there are too few molecules for `D'` to confirm. `-` for a row of one variant, or when no molecule read every position. Only present with `--bam`. See [Linkage](linkage.md#cis-or-trans-the-codon-phase-column). |
 | `MNV Phasing Reads` | How many reads `MNV Phasing Support` was computed from, so `1.0000` from 3 reads is not read as `1.0000` from 300. `-` exactly when that column is `-`, which is not the same condition as the two linkage columns beside it. Only present with `--bam`. |
 | `Frameshift Phasing` | What the reads said about this codon sharing molecules with each upstream indel, as `trans:1234:0/18`: the verdict, the indel's position, and the cis reads out of the reads able to answer. Several are joined with ` \| `. A codon that is not labelled frameshifted otherwise looks the same whether the reads proved the indel is on other molecules or nobody asked; `-` is that second case. Only present with `--bam`. |
 | `NMD Prediction` | Nonsense-mediated decay prediction for a premature stop under the 50-nt rule: `NMD-triggering` when the PTC is more than 50 nt upstream of the last exon-exon junction, `NMD-escaping` when it is in the last exon or within 50 nt of that junction. `-` for variants without a premature stop and for transcripts with no exon-exon junction. Requires a spliced (GFF/GTF transcript) CDS model whose segments are separated by real introns; a single CDS segment, or segments joined by ribosomal slippage, has no junction. |
@@ -69,7 +70,7 @@ Main columns:
 | `SBS96 Context` | COSMIC SBS96 class of each single-base substitution in the row, in Event Components order, written from the pyrimidine strand: `A[C>T]G` for a C>T between A and G, and a G>A in the same context read from the other strand as `C[C>T]T`. `DBS` or `MBS` for a base of a run of two, or three or more, adjacent substitutions, which belongs to that run rather than to the single-base spectrum. `-` for an entry whose trinucleotide context cannot be read (contig end, ambiguous base) and for rows with no substitution. The report counts these into a mutational spectrum. |
 | `Adjacent Substitutions` | HGVS genomic descriptor of the run of two or more adjacent substituted bases this row's substitutions belong to, e.g. `g.103_104delinsAT`. Every row the run touches carries the same descriptor, which is how the two codon rows of a doublet split by a codon boundary are tied together, whether the caller wrote it as one record or two. Read from positions, as COSMIC tools do; read support for the run as a whole is not counted. `-` when no substitution of the row has a substituted neighbour. |
 | `Catalogue` | The `--catalogue` entries this row matches, each written `label (gene variant)` and separated by `; `, with `codon reading only` or `per-SNV reading only` added when a codon row matches through one of its two readings alone. `-` when nothing matches or no catalogue was given. |
-| `Catalogue Withheld` | The `--catalogue` entries this row would match through a reading no molecule carries, written as in `Catalogue` with the reason: `codon reading only: no molecule carries the whole codon` when none of the molecules spanning the codon carries every substitution and `D'` says they exclude each other, `per-SNV reading only: no molecule carries this substitution without the rest` when every molecule with a substitution carries the whole codon and `D'` says they travel together. Such an entry names an amino acid nothing in the sample carries, so it is kept apart from `Catalogue` rather than stated as found. See [Read-level linkage](linkage.md#when-the-reads-refute-a-reading). `-` when nothing is withheld. Only present with `--bam`. |
+| `Catalogue Withheld` | The `--catalogue` entries this row would match only through readings no molecule carries, written as in `Catalogue` with the reason: `codon reading only: no molecule carries the whole codon` when none of the molecules spanning the codon carries every substitution and `D'` says they exclude each other; `per-SNV reading only: no molecule carries this substitution without the rest` when every molecule with a substitution carries the whole codon and `D'` says they travel together; `... without another change at this codon` when another row of the same codon shows that, so the substitution's own reading is on no molecule whichever row it appears on; `... no molecule carries this amino acid at this codon` when, reading all three bases of each molecule, none carries the amino acid the reading gives, on enough molecules for that to be evidence; and `codon and per-SNV readings: no molecule carries either` when an entry both readings make is refuted for both. Such an entry names an amino acid nothing in the sample carries, so it is kept apart from `Catalogue` rather than stated as found. See [Read-level linkage](linkage.md#when-the-reads-refute-a-reading). `-` when nothing is withheld. Only present with `--bam`. |
 | `ID83 Class` | COSMIC ID83 class of a pure insertion or deletion, as SigProfiler labels it: `1:Del:C:2` for a C deleted from a run of three, `3:Ins:R:5` for a three-base insertion next to five or more copies of itself, `4:Del:M:2` for a four-base deletion with two bases of microhomology at its breakpoint. One-base indels are written from the pyrimidine (`C` or `T`), and copies are counted on both sides of the event, so the class does not depend on where in a repeat the caller placed it. `-` for substitutions, deletion-insertions and symbolic alleles. |
 
 Extra columns when `--bam` is used:
@@ -181,13 +182,14 @@ Common INFO fields:
 | `DPHASE` | Phase the input VCF declared for this row, verdict:phase_set |
 | `LD` | Linkage disequilibrium D-prime between the codon's substitutions |
 | `LDP` | Fisher exact p-value for that linkage table |
+| `CPHASE` | `cis`, `trans` or `unresolved`: how the codon's substitutions sit on the molecules, as in `Codon Phase` |
 | `NMD` | Nonsense-mediated decay prediction for a premature stop (50-nt rule) |
 | `HGVSG` | HGVS genomic descriptor (MNV allele-bracket `;` percent-encoded) |
 | `HGVSC` | HGVS coding descriptor for a coding substitution or indel (`;` percent-encoded) |
 | `SBS96` | COSMIC SBS96 class of each single-base substitution, comma-separated in `COMP` order (`-` where the context cannot be read, `DBS` or `MBS` for a base of a run of adjacent substitutions) |
 | `ADJSUB` | HGVS genomic descriptor of each run of two or more adjacent substituted bases the record belongs to, shared by every record of the run |
 | `CAT` | `--catalogue` entries the record matches, as in the `Catalogue` column (percent-encoded) |
-| `CATW` | `--catalogue` entries withheld because no read carries the reading they match through, as in the `Catalogue Withheld` column (percent-encoded, only with `--bam`) |
+| `CATW` | `--catalogue` entries withheld because no molecule carries the readings they match through, as in the `Catalogue Withheld` column (percent-encoded, only with `--bam`) |
 | `ID83` | COSMIC ID83 class of a pure insertion or deletion (e.g. `1:Del:C:2`) |
 | `ANN` | The record's annotation in the format snpEff writes, described [below](#the-ann-field) |
 
@@ -259,6 +261,69 @@ Default file name:
 ```text
 <input_name>.MNV.bcf
 ```
+
+## Catalogue codons read from the molecules
+
+With `--read-catalogue-codons` (and `--bam` and `--catalogue`), get_MNV also
+reads every codon a catalogue protein entry names (`p.Asp94Gly`, `p.Gln445*`)
+straight from the reads, whatever the variant input says there:
+
+```text
+<input_name>.catalogue_codons.tsv
+```
+
+Every other table starts from a variant record, so a minority population the
+caller did not report is never asked about. This one starts from the codon:
+each molecule that reads all three bases contributes the triplet it carries,
+the mates of a fragment counting once, at the `--quality` and `--min-mapq`
+floors. A triplet is one molecule's codon, so two changes on different
+molecules are two alleles, each with its own amino acid, and the merged codon
+that no molecule carries is never reported.
+
+| Column | Meaning |
+|---|---|
+| `Chromosome`, `Gene` | Where the codon is |
+| `Codon` | Protein position |
+| `Positions` | Genomic positions of the codon's bases, in the order the ribosome reads them |
+| `Reference Codon`, `Codon Allele` | Reference and observed codon, coding strand |
+| `AA Change` | The observed codon's amino acid, as `Asp94Gly` (`Ter` for a stop, `Met1?` for a lost start, as in the main table), followed by `(fs)` for molecules in a shifted frame (below) |
+| `Molecules` | Molecules carrying this codon allele |
+| `Spanning Molecules` | Molecules that read all three bases |
+| `Partial Molecules` | Molecules that reached the codon but left a base unread, below the quality floor, in an indel, or with mates that disagree on a base or on an indel upstream |
+| `Frequency` | `Molecules` over `Spanning Molecules` |
+| `Catalogue` | The entries this allele matches, as in the main table's `Catalogue` column; a premature stop, a lost start or a shifted frame also matches a loss-of-function entry for the gene. `-` when none |
+
+Only non-reference alleles at or above `--catalogue-codon-min-freq` (0.05) and
+`--catalogue-codon-min-reads` (3) are written. Every protein entry that names
+what one codon gives is read: a residue replaced by another or by a stop, a
+lost stop (`p.Ter187Arg`) and a lost start (`p.Met1?`). Codon 1 is read as an
+initiator, as the main table reads it: any initiation codon of the translation
+table is Met, and a codon that replaces an initiator with neither one nor a
+stop is `Met1?`. Frameshifts and loss-of-function entries are not single
+codons and are not read.
+
+Codons are read on the contigs the variant input has records on, and on every
+other contig of the FASTA the annotation places a catalogue gene on by name (a
+GFF, or a TSV row naming the contig): a plasmid the caller reported nothing for
+is read too. A contig the BAM header does not name has no molecules to read,
+and its codons are skipped with a warning. A VCF with no record at all still
+stops the run.
+
+A molecule that carries a frame-shifting indel the sample calls upstream in
+the same coding sequence reads the codon's bases in another frame. It carries
+the indel as the main table counts its support: exactly as the record writes
+it, on either of its mates, and in any spelling the main table reads (an
+insertion written against the base after it, or a deletion that also changes
+a base). When those bases differ from the reference codon, its allele is
+written with `(fs)` after the amino acid change and matches only the gene's
+loss-of-function entry, as the main table writes such a codon. Mates that
+disagree on the indel leave the codon unread. An insertion between two codons,
+before the codon or after it, leaves its three bases read. The table is
+refused with `--sample all`: one BAM is one sample's molecules, and written
+into every sample's table its codons were credited to samples whose VCF
+carries nothing. On 86 clinical isolates with two minority changes in one gyrA
+codon, the alleles found at every catalogue codon matched those read from the
+same reads by an independent script.
 
 ## JSON Files
 

@@ -108,6 +108,16 @@ impl TsvGeneRow {
     }
 }
 
+/// The genes of the rows that name `contig` in their seventh column, and no
+/// other. A row naming no contig belongs to whichever contig the variants are
+/// on, which says nothing about a contig they are not on.
+pub(crate) fn genes_naming(rows: &[TsvGeneRow], contig: &str) -> Vec<Gene> {
+    rows.iter()
+        .filter(|row| row.contig.as_deref() == Some(contig))
+        .map(|row| row.gene.clone())
+        .collect()
+}
+
 /// Every row of the TSV gene table, read and checked, whatever its contig. The
 /// first row that fails a check fails the whole table, as it fails the run.
 pub(crate) fn read_tsv_gene_rows(genes_file: &str) -> AppResult<Vec<TsvGeneRow>> {

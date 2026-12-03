@@ -41,7 +41,7 @@ pub(crate) use gff_parse::{
 use cds_model::warn_if_multi_exon_cds_detected;
 use gff_load::gff_has_non_zero_phase_cds;
 use tsv::load_genes_from_tsv;
-pub(crate) use tsv::{load_tsv_genes_with, read_tsv_gene_rows, TsvGeneRow};
+pub(crate) use tsv::{genes_naming, load_tsv_genes_with, read_tsv_gene_rows, TsvGeneRow};
 pub use tsv::{tsv_named_contigs, tsv_rows_without_contig};
 
 /// Return true when any variant event overlaps the interval. Insertions only

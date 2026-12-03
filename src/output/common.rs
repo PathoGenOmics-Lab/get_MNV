@@ -298,6 +298,15 @@ pub(crate) fn codon_linkage_fields(variant: &VariantInfo) -> (String, String) {
     }
 }
 
+/// `cis`, `trans` or `unresolved` from the molecules; `-` when no linkage was
+/// measured.
+pub(crate) fn codon_phase_field(variant: &VariantInfo) -> String {
+    variant
+        .annotations
+        .codon_phase
+        .map_or_else(|| "-".to_string(), |phase| phase.to_string())
+}
+
 /// What the reads said about each upstream indel sharing molecules with this
 /// codon, as `trans:1234:0/18 | cis:1250:17/18`: the verdict, the indel's
 /// position, and the reads behind it. `-` when the reads were never consulted,
@@ -449,6 +458,9 @@ pub(crate) fn build_info_string(
     if let Some(linkage) = variant.annotations.linkage {
         builder.push("LD", format!("{:.4}", linkage.d_prime));
         builder.push("LDP", format!("{:.3e}", linkage.p_value));
+    }
+    if let Some(phase) = variant.annotations.codon_phase {
+        builder.push_text("CPHASE", phase.as_str());
     }
     if !variant.annotations.frameshift_linkage.is_empty() {
         builder.push_text("FSPH", &frameshift_linkage_field(variant));
@@ -907,6 +919,10 @@ pub(crate) fn write_info_header(
     )?;
     writeln!(
         writer,
+        "##INFO=<ID=CPHASE,Number=1,Type=String,Description=\"Arrangement of the codon's substitutions on the molecules that read them all, confirmed by LD and LDP with the phase-conflict thresholds: cis (no molecule carries one without the others, read the codon as one change), trans (no molecule carries more than one, read each on its own unless CATW says one travels with a change outside the row) or unresolved (both arrangements present, a substitution on no molecule, or too few molecules); absent for a row of one variant or when no molecule read every position\">"
+    )?;
+    writeln!(
+        writer,
         "##INFO=<ID=DPHASE,Number=1,Type=String,Description=\"Phase the input VCF declared for this row's alleles, as verdict:phase_set, with |contradicted-by-reads when the BAM refutes it. The caller's claim, not an observation\">"
     )?;
     writeln!(
@@ -939,7 +955,7 @@ pub(crate) fn write_info_header(
     )?;
     writeln!(
         writer,
-        "##INFO=<ID=CATW,Number=1,Type=String,Description=\"--catalogue entries withheld because no read carries the reading they match through: the reads put the codon's substitutions on different molecules, or a substitution always with the rest. Only with --bam; percent-encoded per the VCF spec\">"
+        "##INFO=<ID=CATW,Number=1,Type=String,Description=\"--catalogue entries withheld because no molecule carries the readings they match through: the codon's substitutions on different molecules, a substitution always with the rest or with another change at the codon, or the amino acid on no molecule at that codon. Only with --bam; percent-encoded per the VCF spec\">"
     )?;
     writeln!(
         writer,

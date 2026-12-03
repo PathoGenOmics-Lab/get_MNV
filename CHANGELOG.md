@@ -6,6 +6,57 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **A catalogue match is withheld when no molecule carries its amino acid.**
+  In a codon with a second alternate at one position, a substitution can lack
+  the row's other alternate and still always travel with another change, so
+  `D'` against the row's own alternates saw it as standing alone. With `--bam`
+  and `--catalogue`, get_MNV now also reads all three bases of the codon on
+  each molecule, for the rows of two or more substitutions a catalogue entry
+  matches, and withholds a
+  reading when no molecule carries the amino acid it gives and the spanning
+  molecules are enough for that to be evidence at `--catalogue-codon-min-freq`
+  and `--phase-conflict-p` (59 molecules at the defaults). It asks for the
+  amino acid rather than the codon, since a synonymous change at another base
+  carries the same residue on another codon, and it covers the codon reading,
+  which a substitution on no molecule leaves without a `D'`. A substitution's
+  own reading is one codon whichever row it appears on, so it gets one
+  verdict: when any row shows that every molecule with the substitution
+  carries that row's other alternates, it is withheld on every row, where two
+  rows of one codon used to disagree below 59 molecules. When both readings of
+  a codon are refuted, an entry both make is withheld too, as is a
+  loss-of-function entry resting on a stop no molecule carries. Only the rows
+  a catalogue entry matches are read, so the run costs what it did.
+- **`--read-catalogue-codons` reads catalogue codons from the molecules.**
+  With `--bam` and `--catalogue`, every codon a protein entry names is read
+  straight from the reads, one triplet per molecule, whatever the variant
+  input called there, and the codon alleles found go to
+  `<prefix>.catalogue_codons.tsv` with their molecules, frequency and
+  catalogue matches. A minority population the caller missed is still found,
+  and two changes on different molecules are two alleles rather than one
+  merged codon. Lost starts (`p.Met1?`) and lost stops (`p.Ter187Arg`) are
+  read too, codon 1 as an initiator as in the main table; contigs the variant
+  input has no record on are read where the annotation names catalogue genes
+  on them, and a contig the BAM header does not name is skipped with a
+  warning. A molecule carrying a frame-shifting indel the sample calls
+  upstream, on either mate and exactly as the record writes it, is written
+  `(fs)` when the bases it reads there differ from the reference codon, and
+  matches only loss of function.
+  `--catalogue-codon-min-freq` (0.05) and `--catalogue-codon-min-reads` (3)
+  set what is written. One BAM is one sample's molecules, so the table is
+  refused with `--sample all`.
+- **A `Codon Phase` column says whether a codon is cis or trans.** With
+  `--bam`, every row of several variants the molecules read whole gets `cis`
+  (no molecule carries one substitution without the others: read the codon as
+  one change), `trans` (no molecule carries more than one, and `D'` says they
+  exclude each other: read each on its own, unless `Catalogue Withheld` says
+  one always travels with a change outside the row) or `unresolved` (double
+  mutants beside single ones, a substitution on no molecule, or too few
+  molecules), read from the molecules and confirmed by `D'` with the
+  `--phase-conflict-dprime` and `--phase-conflict-p` thresholds, plus a
+  `CPHASE` INFO key in the VCF. A codon every molecule carries whole is `cis`,
+  though its `D'` is undefined.
+  Existing columns keep their values; the new one sits after
+  `Haplotype LD p`.
 - **A catalogue match no molecule carries is withheld.** A codon-level match
   asserts that one molecule carries every substitution of the codon, and a
   per-SNV match that one carries a substitution without the rest; with
@@ -18,8 +69,9 @@ All notable changes to this project are documented in this file.
   reason, rather than being stated as found: the amino acid it names is
   carried by nothing in the sample. `D'` alone does not decide, since with
   both substitutions above half the molecules it reaches -1 while 30% of them
-  carry the whole codon. A match both readings make, or one on a nucleotide,
-  is untouched, and without `--bam` nothing changes. Both thresholds must lie
+  carry the whole codon. A match both readings make stands unless both are
+  refuted, one on a nucleotide is untouched, and without `--bam` nothing
+  changes. Both thresholds must lie
   between 0 and 1. `--keep-unphased-codon-matches` lists every such match as
   any other. Two samples can give byte-identical VCFs and mean opposite
   things, and this is the difference between reporting what was found and

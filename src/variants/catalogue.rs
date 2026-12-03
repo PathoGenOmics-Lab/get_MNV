@@ -480,6 +480,9 @@ pub struct PhasePolicy {
     pub max_p_value: f64,
     /// List a contradicted codon-only match as any other, as before this existed.
     pub keep_unphased: bool,
+    /// Frequency a per-SNV codon would have to reach for its absence from
+    /// every molecule to count as evidence (`--catalogue-codon-min-freq`).
+    pub min_frequency: f64,
 }
 
 impl Default for PhasePolicy {
@@ -488,27 +491,43 @@ impl Default for PhasePolicy {
             min_magnitude: 0.5,
             max_p_value: 0.05,
             keep_unphased: false,
+            min_frequency: 0.05,
         }
     }
 }
 
 impl PhasePolicy {
-    /// Whether no molecule carries this row's codon reading: none of those
-    /// observing the codon carries every substitution, and the substitutions
-    /// exclude each other more than chance allows.
-    fn codon_carried_by_none(&self, variant: &VariantInfo) -> bool {
-        !self.keep_unphased
-            && variant.mnv_reads == Some(0)
+    /// Why no molecule carries this row's codon reading, if none does: none of
+    /// those observing the codon carries every substitution and the
+    /// substitutions exclude each other more than chance allows, or no molecule
+    /// carries the codon's amino acid at all, on enough molecules for that
+    /// absence to be evidence (see [`CodonResidues::absent`]).
+    ///
+    /// [`CodonResidues::absent`]: crate::variants::linkage::CodonResidues::absent
+    fn codon_refuted(&self, variant: &VariantInfo) -> Option<&'static str> {
+        if self.keep_unphased {
+            return None;
+        }
+        let apart = variant.mnv_reads == Some(0)
             && variant
                 .annotations
                 .linkage
-                .is_some_and(|ld| ld.contradicts_codon(self.min_magnitude, self.max_p_value))
+                .is_some_and(|ld| ld.contradicts_codon(self.min_magnitude, self.max_p_value));
+        if apart {
+            return Some(CODON_CARRIED_BY_NONE);
+        }
+        let residue = variant
+            .aa_changes
+            .first()
+            .and_then(|change| alternate_residue(change))?;
+        self.residue_absent(variant, residue)
+            .then_some(CODON_RESIDUE_ON_NO_MOLECULE)
     }
 
-    /// Whether no molecule carries base `base`'s substitution without the rest
-    /// of the codon: every molecule with it carries the whole codon, and the
-    /// substitutions travel together more than chance allows.
-    fn alone_carried_by_none(&self, variant: &VariantInfo, base: usize) -> bool {
+    /// Whether every molecule with base `base`'s substitution carries the rest
+    /// of this row, and the substitutions travel together more than chance
+    /// allows.
+    fn travels_with_the_rest(&self, variant: &VariantInfo, base: usize) -> bool {
         !self.keep_unphased
             && variant.snp_reads.as_ref().and_then(|reads| reads.get(base)) == Some(&0)
             && variant.mnv_reads.is_some_and(|reads| reads > 0)
@@ -517,13 +536,132 @@ impl PhasePolicy {
                 .linkage
                 .is_some_and(|ld| ld.confirms_codon(self.min_magnitude, self.max_p_value))
     }
+
+    /// Why no molecule carries base `base`'s own reading, if none does: every
+    /// molecule with its substitution carries the whole codon and the
+    /// substitutions travel together more than chance allows; no molecule
+    /// carries the amino acid that substitution gives on its own; or another
+    /// row of the codon shows the substitution always with its alternates.
+    ///
+    /// The second covers what the first cannot: in a codon with a second
+    /// alternate at another base, a substitution can be missing from this
+    /// row's whole codon and still travel only with another change. It asks
+    /// for the amino acid, not the codon, since a catalogue entry names an
+    /// amino acid and a synonymous change at another base carries the same one
+    /// on another codon. The third answers the same question below the number
+    /// of molecules the second needs (see [`TravelsWithAnother`]).
+    fn alone_refuted(
+        &self,
+        variant: &VariantInfo,
+        base: usize,
+        elsewhere: &TravelsWithAnother,
+    ) -> Option<&'static str> {
+        if self.keep_unphased {
+            return None;
+        }
+        if self.travels_with_the_rest(variant, base) {
+            return Some(ALONE_CARRIED_BY_NONE);
+        }
+        let residue_absent = variant
+            .snp_aa_changes
+            .get(base)
+            .and_then(|change| alternate_residue(change))
+            .is_some_and(|residue| self.residue_absent(variant, residue));
+        if residue_absent {
+            return Some(ALONE_RESIDUE_ON_NO_MOLECULE);
+        }
+        elsewhere
+            .contains(variant, base)
+            .then_some(ALONE_WITH_ANOTHER_CHANGE)
+    }
+
+    /// Whether the molecules read at this row's codon carry `residue` nowhere,
+    /// on enough of them for that to be evidence.
+    fn residue_absent(&self, variant: &VariantInfo, residue: char) -> bool {
+        variant
+            .annotations
+            .codon_residues
+            .as_ref()
+            .is_some_and(|read| read.absent(residue, self.min_frequency, self.max_p_value))
+    }
+}
+
+/// A substitution's own reading as every row of its codon shares it: the
+/// gene, the position, the alternate base and the change it gives on its own.
+type OwnReading = (String, usize, String, String);
+
+fn own_reading(variant: &VariantInfo, base: usize) -> Option<OwnReading> {
+    Some((
+        variant.gene.clone(),
+        *variant.positions.get(base)?,
+        variant.base_changes.get(base)?.to_ascii_uppercase(),
+        variant.snp_aa_changes.get(base)?.clone(),
+    ))
+}
+
+/// The substitutions' own readings that some row of their codon shows on no
+/// molecule: there, every molecule with the substitution carries that row's
+/// other alternates.
+///
+/// A substitution's own reading is one codon, the reference with that
+/// substitution alone, whichever row it appears on, so whether a molecule
+/// carries it is decided once for the codon. Row by row the answer could
+/// differ: in a codon with two alternates at one base, the row pairing the
+/// substitution with the alternate it always travels with sees that, while
+/// the row pairing it with the other alternate finds it apart from that one
+/// and takes it for alone.
+struct TravelsWithAnother(HashSet<OwnReading>);
+
+impl TravelsWithAnother {
+    fn of(variants: &[VariantInfo], phase: &PhasePolicy) -> Self {
+        Self(
+            variants
+                .iter()
+                .filter(|variant| variant.snp_aa_changes.len() > 1)
+                .flat_map(|variant| {
+                    (0..variant.positions.len())
+                        .filter(move |&base| phase.travels_with_the_rest(variant, base))
+                        .filter_map(move |base| own_reading(variant, base))
+                })
+                .collect(),
+        )
+    }
+
+    fn contains(&self, variant: &VariantInfo, base: usize) -> bool {
+        variant.snp_aa_changes.len() > 1
+            && own_reading(variant, base).is_some_and(|reading| self.0.contains(&reading))
+    }
+}
+
+/// The residue a protein change ends in: `V` for `Ala10Val`, `*` for a stop,
+/// `?` for a start loss. `None` for anything else, such as a frameshift or a
+/// label that is not a protein change.
+fn alternate_residue(change: &str) -> Option<char> {
+    let normalized = normalize_protein(change)?;
+    let tail = normalized.trim_start_matches(|c: char| c.is_ascii_alphabetic() || c == '*');
+    let tail = tail.trim_start_matches(|c: char| c.is_ascii_digit());
+    match tail {
+        "*" => Some('*'),
+        "?" => Some('?'),
+        three if three.len() == 3 => "ACDEFGHIKLMNPQRSTVWY"
+            .chars()
+            .find(|&one| three_letter(one) == Some(three)),
+        _ => None,
+    }
 }
 
 /// The note a withheld entry carries, saying which reading the molecules
 /// refuted.
 const CODON_CARRIED_BY_NONE: &str = "codon reading only: no molecule carries the whole codon";
+const CODON_RESIDUE_ON_NO_MOLECULE: &str =
+    "codon reading only: no molecule carries this amino acid at this codon";
 const ALONE_CARRIED_BY_NONE: &str =
     "per-SNV reading only: no molecule carries this substitution without the rest";
+const ALONE_RESIDUE_ON_NO_MOLECULE: &str =
+    "per-SNV reading only: no molecule carries this amino acid at this codon";
+const ALONE_WITH_ANOTHER_CHANGE: &str =
+    "per-SNV reading only: no molecule carries this substitution without another change at this codon";
+const BOTH_CARRIED_BY_NONE: &str = "codon and per-SNV readings: no molecule carries either";
 
 /// Annotate every row of a contig with the catalogue entries it matches.
 ///
@@ -639,12 +777,20 @@ pub fn annotate_catalogue(
             .filter_map(|change| normalize_protein(change))
             .collect()
     };
+    // Whether a substitution's own reading is on any molecule is one question
+    // for its whole codon, so it is answered over every row before any row is
+    // annotated.
+    let elsewhere = TravelsWithAnother::of(variants, &phase);
 
     for variant in variants.iter_mut() {
         let mut hits: Vec<String> = Vec::new();
         let mut withheld: Vec<String> = Vec::new();
         let several = variant.snp_aa_changes.len() > 1;
-        let codon_carried_by_none = several && phase.codon_carried_by_none(variant);
+        let codon_refuted = if several {
+            phase.codon_refuted(variant)
+        } else {
+            None
+        };
         for (position, alternate) in substitutions_of(variant) {
             for &index in by_position
                 .get(&(position, alternate))
@@ -668,10 +814,9 @@ pub fn annotate_catalogue(
             .flatten()
         {
             let entry = &catalogue.entries[index];
-            if codon_carried_by_none {
-                withheld.push(describe(entry, Some(CODON_CARRIED_BY_NONE)));
-            } else {
-                hits.push(describe(entry, None));
+            match codon_refuted {
+                Some(reason) => withheld.push(describe(entry, Some(reason))),
+                None => hits.push(describe(entry, None)),
             }
         }
         let (so_term, _) = crate::output::so_consequence(variant);
@@ -684,18 +829,31 @@ pub fn annotate_catalogue(
             .collect();
         indices.sort_unstable();
         indices.dedup();
-        // Whether a base's own reading is already a loss of function, so a
+        // The bases whose own reading is already a loss of function, so a
         // loss-of-function match does not rest on the codon reading alone.
-        let base_lof = variant.annotations.single_bases.iter().any(|effect| {
-            crate::output::so_consequence_for(
-                variant,
-                effect.in_context(variant.change_type),
-                effect.splice,
-            )
-            .0
-            .split('&')
-            .any(|term| LOSS_OF_FUNCTION.contains(&term))
-        });
+        let lof_bases: Vec<usize> = variant
+            .annotations
+            .single_bases
+            .iter()
+            .enumerate()
+            .filter(|(_, effect)| {
+                crate::output::so_consequence_for(
+                    variant,
+                    effect.in_context(variant.change_type),
+                    effect.splice,
+                )
+                .0
+                .split('&')
+                .any(|term| LOSS_OF_FUNCTION.contains(&term))
+            })
+            .map(|(base, _)| base)
+            .collect();
+        // Only a reading the molecules do not refute counts: both can be
+        // refuted at once, and a stop no molecule carries is no loss of
+        // function.
+        let base_lof = lof_bases
+            .iter()
+            .any(|&base| phase.alone_refuted(variant, base, &elsewhere).is_none());
         for entry in indices.iter().map(|&index| &catalogue.entries[index]) {
             match &entry.variant {
                 CatalogueVariant::Protein(change) => {
@@ -715,20 +873,31 @@ pub fn annotate_catalogue(
                         Vec::new()
                     };
                     let single = !alone.is_empty();
-                    // Only a match that rests on one reading alone is at stake:
-                    // one both readings make stands whatever the molecules did.
-                    if codon && !single && several && codon_carried_by_none {
-                        withheld.push(describe(entry, Some(CODON_CARRIED_BY_NONE)));
-                        continue;
-                    }
-                    if single
-                        && !codon
-                        && alone
-                            .iter()
-                            .all(|&base| phase.alone_carried_by_none(variant, base))
-                    {
-                        withheld.push(describe(entry, Some(ALONE_CARRIED_BY_NONE)));
-                        continue;
+                    // Why each reading that names the change is refuted, if
+                    // it is: a match is withheld when every reading it rests
+                    // on is, whether that is one reading or both.
+                    let codon_reason = codon_refuted.filter(|_| codon && several);
+                    let alone_reasons: Vec<Option<&str>> = alone
+                        .iter()
+                        .map(|&base| phase.alone_refuted(variant, base, &elsewhere))
+                        .collect();
+                    let alone_refuted = single && alone_reasons.iter().all(Option::is_some);
+                    match (codon, single) {
+                        (true, false) if several => {
+                            if let Some(reason) = codon_reason {
+                                withheld.push(describe(entry, Some(reason)));
+                                continue;
+                            }
+                        }
+                        (false, true) if alone_refuted => {
+                            withheld.push(describe(entry, alone_reasons[0]));
+                            continue;
+                        }
+                        (true, true) if codon_reason.is_some() && alone_refuted => {
+                            withheld.push(describe(entry, Some(BOTH_CARRIED_BY_NONE)));
+                            continue;
+                        }
+                        _ => {}
                     }
                     let note = match (codon, single) {
                         (true, false) if several => Some("codon reading only"),
@@ -742,10 +911,9 @@ pub fn annotate_catalogue(
                 CatalogueVariant::CodingOther(written)
                     if variant.annotations.hgvs_c.as_deref() == Some(written.as_str()) =>
                 {
-                    if codon_carried_by_none {
-                        withheld.push(describe(entry, Some(CODON_CARRIED_BY_NONE)));
-                    } else {
-                        hits.push(describe(entry, None));
+                    match codon_refuted {
+                        Some(reason) => withheld.push(describe(entry, Some(reason))),
+                        None => hits.push(describe(entry, None)),
                     }
                 }
                 CatalogueVariant::LossOfFunction
@@ -753,10 +921,18 @@ pub fn annotate_catalogue(
                         .split('&')
                         .any(|term| LOSS_OF_FUNCTION.contains(&term)) =>
                 {
-                    if codon_carried_by_none && !base_lof {
-                        withheld.push(describe(entry, Some(CODON_CARRIED_BY_NONE)));
-                    } else {
-                        hits.push(describe(entry, None));
+                    match codon_refuted {
+                        // A base whose own reading was a loss of function too
+                        // is refuted with it, and the note says both were.
+                        Some(reason) if !base_lof => {
+                            let reason = if lof_bases.is_empty() {
+                                reason
+                            } else {
+                                BOTH_CARRIED_BY_NONE
+                            };
+                            withheld.push(describe(entry, Some(reason)));
+                        }
+                        _ => hits.push(describe(entry, None)),
                     }
                 }
                 _ => {}
@@ -773,9 +949,9 @@ pub fn annotate_catalogue(
             let mut bases: Vec<Vec<String>> = vec![Vec::new(); variant.positions.len()];
             let mut bases_withheld: Vec<Vec<String>> = vec![Vec::new(); variant.positions.len()];
             for (i, base_hits) in bases.iter_mut().enumerate() {
-                // A base no molecule carries without the rest of the codon has
-                // no amino acid of its own in this sample.
-                let alone_carried_by_none = phase.alone_carried_by_none(variant, i);
+                // A base whose own reading no molecule carries has no amino
+                // acid of its own in this sample.
+                let alone_reason = phase.alone_refuted(variant, i, &elsewhere);
                 let position = variant.positions[i];
                 let reference = variant.ref_bases.get(i).map(String::as_str).unwrap_or("");
                 let alternate = variant
@@ -838,8 +1014,8 @@ pub fn annotate_catalogue(
                     // What the base's own residue does is carried by nothing
                     // when the base never stands alone; its nucleotide change
                     // itself is there either way.
-                    if residue && alone_carried_by_none {
-                        bases_withheld[i].push(describe(entry, Some(ALONE_CARRIED_BY_NONE)));
+                    if let Some(reason) = alone_reason.filter(|_| residue) {
+                        bases_withheld[i].push(describe(entry, Some(reason)));
                     } else {
                         base_hits.push(describe(entry, None));
                     }

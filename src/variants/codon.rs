@@ -67,6 +67,31 @@ fn cds_position(gene: &Gene, position: usize) -> Option<usize> {
     Some(gene.protein_offset * 3 + local + 1)
 }
 
+/// The `c.` number of a coding base, measured as [`cds_position`] does; `None`
+/// outside the coding sequence.
+pub fn coding_number(gene: &Gene, position: usize) -> Option<usize> {
+    cds_position(gene, position)
+}
+
+/// The protein position of the codon holding coding base `position`, and the
+/// codon's three genomic positions in the order the ribosome reads them.
+/// `None` outside the coding sequence, or for a codon this feature does not
+/// hold whole.
+pub fn codon_holding(gene: &Gene, position: usize) -> Option<(usize, [usize; 3])> {
+    let n = cds_position(gene, position)?;
+    let codon = (n - 1) / 3 + 1;
+    let first = (codon - 1) * 3 + 1;
+    let numbering = CodingNumbering::of(gene);
+    Some((
+        codon,
+        [
+            numbering.genomic(first)?,
+            numbering.genomic(first + 1)?,
+            numbering.genomic(first + 2)?,
+        ],
+    ))
+}
+
 /// The HGVS coding position of a genomic base: its CDS position, or, in an
 /// intron of a spliced transcript, the nearer exon's boundary base and the
 /// distance from it (`c.100+2`, `c.101-5`). `None` outside the transcript's

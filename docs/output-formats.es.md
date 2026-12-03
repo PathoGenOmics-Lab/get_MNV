@@ -63,6 +63,7 @@ Columnas principales:
 | `MNV Phasing Support` | Soporte de fasing (ligamiento) derivado del BAM: entre las lecturas que observan *todas* las posiciones del codón y llevan el SNV constituyente menos soportado, la fracción que además lleva el haplotipo MNV completo. `1.0000` = co-ocurrencia perfecta (un haplotipo real); valores bajos indican que los SNV caen mayoritariamente en moléculas distintas (una coincidencia en el mismo codón, no un MNV real). `0.0000` es un hallazgo: hubo lecturas que cruzaron el codón y ninguna llevaba ambos. `-` significa que no se pudo responder: sin `--bam`, un SNV suelto, o ninguna lectura que alcance de un extremo a otro del codón (habitual cuando un codón cruza un intrón y los fragmentos son más cortos que él). |
 | `Haplotype LD` | Desequilibrio de ligamiento (`D'`) a nivel de lectura entre las variantes que esta fila afirma que van juntas, sobre las moléculas que las observaron. Cubre los dos tipos de fila con varias variantes: un MNV de codón y un haplotipo local de indel. Un ratio de co-ocurrencia no puede separar un haplotipo de una casualidad de frecuencias: dos sustituciones que están cada una en el 90% de las moléculas se encuentran juntas en el 81% por pura aritmética, y el ratio eso lo llama 0.9. `D'` mide el exceso sobre lo que predicen esas dos frecuencias, normalizado por el máximo que podría haber sido. `+1` = van juntas todo lo que sus frecuencias permiten, así que el MNV es un haplotipo real. `~0` = co-ocurren exactamente lo que predice el azar, así que solo comparten codón. `-1` = se excluyen: ambas presentes, nunca en la misma molécula, lo que en una población haploide son dos linajes en competencia y no una variante. Con tres o más variantes decide el par más débil, porque la fila afirma que una molécula las lleva todas. Responde a una pregunta distinta que el recuento de al lado: el recuento es cuántas moléculas *son* esa combinación, mientras que `D'` es si sus variantes co-ocurren más de lo que predicen sus propias frecuencias, así que un haplotipo con pocas moléculas puede estar perfectamente ligado y uno con muchas puede ser una casualidad. `-` cuando ninguna molécula observó las variantes juntas, o cuando una de ellas está en todas esas moléculas o en ninguna, que no deja nada que correlacionar. Solo aparece con `--bam`. |
 | `Haplotype LD p` | Valor p exacto de Fisher a dos colas para esa tabla, para que un `D'` de 1.0 con cuatro moléculas no se lea igual que uno con cuatrocientas. `-` en los mismos casos que la columna anterior. Solo aparece con `--bam`. Mira [Ligamiento](linkage.es.md). |
+| `Codon Phase` | Cómo están las variantes de la fila en las moléculas que las leen todas, leído de las moléculas y confirmado por `D'` con los umbrales `--phase-conflict-dprime` y `--phase-conflict-p` (0,5 y 0,05). `cis`: ninguna molécula lleva una sin las demás, con `D'` en 0,5 o por encima donde está definido, así que el codón se lee como un solo cambio y `AA Changes` es el alelo; un codón que todas las moléculas llevan entero es `cis`, aunque su `D'` sea `-`. `trans`: ninguna molécula lleva más de una, cada una está en moléculas propias, y `D'` está en -0,5 o por debajo: dos poblaciones, así que cada una se lee por separado (salvo que `Catalogue Withheld` diga que una va siempre con un cambio fuera de la fila), y el codón combinado de `AA Changes` no está en ninguna molécula. `unresolved`: se leyeron las moléculas y no es ninguna de las dos, como cuando hay dobles mutantes junto a mutantes sencillos (donde `D'` puede seguir siendo -1), una variante no está en ninguna molécula, o hay demasiadas pocas moléculas para que `D'` lo confirme. `-` en una fila de una sola variante, o cuando ninguna molécula leyó todas las posiciones. Solo con `--bam`. Consulta [Ligamiento](linkage.es.md#cis-o-trans-la-columna-codon-phase). |
 | `MNV Phasing Reads` | Sobre cuántas lecturas se calculó `MNV Phasing Support`, para que un `1.0000` con 3 lecturas no se lea igual que uno con 300. Sale `-` exactamente cuando esa columna sale `-`, que no es el mismo criterio que el de las dos columnas de ligamiento de al lado. Solo aparece con `--bam`. |
 | `Frameshift Phasing` | Lo que dijeron las lecturas sobre si este codón comparte moléculas con cada indel aguas arriba, como `trans:1234:0/18`: el veredicto, la posición del indel, y las lecturas en cis sobre las que podían responder. Varios se unen con ` \| `. Un codón sin la marca de frameshift se ve igual tanto si las lecturas probaron que el indel está en otras moléculas como si nadie preguntó; `-` es el segundo caso. Solo aparece con `--bam`. |
 | `NMD Prediction` | Predicción de decaimiento mediado por sin sentido (NMD) para un stop prematuro según la regla de los 50 nt: `NMD-triggering` cuando el PTC está a más de 50 nt aguas arriba de la última unión exón-exón, `NMD-escaping` cuando está en el último exón o a menos de 50 nt de esa unión. `-` para variantes sin stop prematuro y para transcritos sin unión exón-exón. Requiere un modelo de CDS con splicing (transcrito GFF/GTF) cuyos segmentos estén separados por intrones reales; un único segmento CDS, o segmentos unidos por deslizamiento ribosómico, no tiene unión. |
@@ -71,7 +72,7 @@ Columnas principales:
 | `SBS96 Context` | Clase COSMIC SBS96 de cada sustitución de una base de la fila, en el orden de Event Components, escrita desde la hebra de la pirimidina: `A[C>T]G` para una C>T entre A y G, y una G>A en el mismo contexto se lee desde la otra hebra como `C[C>T]T`. `DBS` o `MBS` para una base de una racha de dos, o de tres o más, sustituciones adyacentes, que pertenece a esa racha y no al espectro de una base. `-` para una entrada cuyo contexto de trinucleótido no se puede leer (final del contig, base ambigua) y para filas sin sustitución. El informe las cuenta en un espectro mutacional. |
 | `Adjacent Substitutions` | Descriptor HGVS genómico de la racha de dos o más bases sustituidas adyacentes a la que pertenecen las sustituciones de la fila, p. ej. `g.103_104delinsAT`. Todas las filas que toca la racha llevan el mismo descriptor, y así quedan enlazadas las dos filas de codón de un doblete partido por un límite de codón, tanto si el llamador lo escribió como un registro como si fueron dos. Se lee por posiciones, como hacen las herramientas de COSMIC; no se cuenta el soporte de lecturas de la racha completa. `-` cuando ninguna sustitución de la fila tiene una vecina sustituida. |
 | `Catalogue` | Las entradas de `--catalogue` con las que coincide la fila, cada una escrita `label (gene variant)` y separadas por `; `, con `codon reading only` o `per-SNV reading only` añadido cuando una fila de codón coincide solo por una de sus dos lecturas. `-` cuando no coincide nada o no se dio catálogo. |
-| `Catalogue Withheld` | Las entradas de `--catalogue` con las que la fila coincidiría por una lectura que ninguna molécula lleva, escritas como en `Catalogue` y con el motivo: `codon reading only: no molecule carries the whole codon` cuando ninguna de las moléculas que cubren el codón lleva todas las sustituciones y `D'` dice que se excluyen, `per-SNV reading only: no molecule carries this substitution without the rest` cuando toda molécula con una sustitución lleva el codón entero y `D'` dice que viajan juntas. Esa entrada nombra un aminoácido que nada en la muestra lleva, así que se aparta de `Catalogue` en vez de afirmarse como encontrada. Consulta [Ligamiento a nivel de lectura](linkage.es.md#cuando-las-lecturas-desmienten-una-lectura). `-` cuando no se retiene nada. Solo con `--bam`. |
+| `Catalogue Withheld` | Las entradas de `--catalogue` con las que la fila coincidiría solo por lecturas que ninguna molécula lleva, escritas como en `Catalogue` y con el motivo: `codon reading only: no molecule carries the whole codon` cuando ninguna de las moléculas que cubren el codón lleva todas las sustituciones y `D'` dice que se excluyen; `per-SNV reading only: no molecule carries this substitution without the rest` cuando toda molécula con una sustitución lleva el codón entero y `D'` dice que viajan juntas; `... without another change at this codon` cuando eso lo muestra otra fila del mismo codón, así que la lectura propia de la sustitución no está en ninguna molécula, aparezca en la fila que aparezca; `... no molecule carries this amino acid at this codon` cuando, leyendo las tres bases de cada molécula, ninguna lleva el aminoácido que da la lectura, en suficientes moléculas para que eso sea prueba; y `codon and per-SNV readings: no molecule carries either` cuando una entrada que hacen las dos lecturas queda desmentida en las dos. Esa entrada nombra un aminoácido que nada en la muestra lleva, así que se aparta de `Catalogue` en vez de afirmarse como encontrada. Consulta [Ligamiento a nivel de lectura](linkage.es.md#cuando-las-lecturas-desmienten-una-lectura). `-` cuando no se retiene nada. Solo con `--bam`. |
 | `ID83 Class` | Clase COSMIC ID83 de una inserción o deleción pura, como la etiqueta SigProfiler: `1:Del:C:2` para una C borrada de una racha de tres, `3:Ins:R:5` para una inserción de tres bases junto a cinco o más copias de sí misma, `4:Del:M:2` para una deleción de cuatro bases con dos de microhomología en su punto de rotura. Los indels de una base se escriben desde la pirimidina (`C` o `T`), y las copias se cuentan a los dos lados del evento, así que la clase no depende de dónde colocó el llamador el indel dentro de una repetición. `-` para sustituciones, deleciones-inserciones y alelos simbólicos. |
 
 Columnas adicionales cuando se usa `--bam`:
@@ -183,13 +184,14 @@ Campos INFO comunes:
 | `DPHASE` | Fase que declaró el VCF de entrada para esta fila, veredicto:conjunto |
 | `LD` | Desequilibrio de ligamiento D-prime entre las sustituciones del codón |
 | `LDP` | Valor p exacto de Fisher para esa tabla de ligamiento |
+| `CPHASE` | `cis`, `trans` o `unresolved`: cómo están las sustituciones del codón en las moléculas, como en `Codon Phase` |
 | `NMD` | Predicción de NMD para un stop prematuro (regla de los 50 nt) |
 | `HGVSG` | Descriptor HGVS genómico (bracket de MNV con `;` percent-encoded) |
 | `HGVSC` | Descriptor HGVS codificante para una sustitución o un indel (`;` percent-encoded) |
 | `SBS96` | Clase COSMIC SBS96 de cada sustitución de una base, separadas por comas en el orden de `COMP` (`-` donde no se puede leer el contexto, `DBS` o `MBS` para una base de una racha de sustituciones adyacentes) |
 | `ADJSUB` | Descriptor HGVS genómico de cada racha de dos o más bases sustituidas adyacentes a la que pertenece el registro, compartido por todos los registros de la racha |
 | `CAT` | Entradas de `--catalogue` con las que coincide el registro, como en la columna `Catalogue` (percent-encoded) |
-| `CATW` | Entradas de `--catalogue` retenidas porque ninguna lectura lleva la lectura por la que coinciden, como en la columna `Catalogue Withheld` (percent-encoded, solo con `--bam`) |
+| `CATW` | Entradas de `--catalogue` retenidas porque ninguna molécula lleva las lecturas por las que coinciden, como en la columna `Catalogue Withheld` (percent-encoded, solo con `--bam`) |
 | `ID83` | Clase COSMIC ID83 de una inserción o deleción pura (p. ej. `1:Del:C:2`) |
 | `ANN` | La anotación del registro en el formato que escribe snpEff, descrita [más abajo](#el-campo-ann) |
 
@@ -263,6 +265,73 @@ Nombre de archivo por defecto:
 ```text
 <input_name>.MNV.bcf
 ```
+
+## Codones del catálogo leídos de las moléculas
+
+Con `--read-catalogue-codons` (y `--bam` y `--catalogue`), get_MNV lee además
+cada codón que nombra una entrada proteica del catálogo (`p.Asp94Gly`,
+`p.Gln445*`) directamente de las lecturas, diga lo que diga la entrada de
+variantes:
+
+```text
+<input_name>.catalogue_codons.tsv
+```
+
+Todas las demás tablas parten de un registro de variante, así que a una
+población minoritaria que el llamador no reportó nunca se le pregunta. Esta
+parte del codón: cada molécula que lee las tres bases aporta el triplete que
+lleva, los dos mates de un fragmento cuentan una vez, con los umbrales de
+`--quality` y `--min-mapq`. Un triplete es el codón de una molécula, así que dos
+cambios en moléculas distintas son dos alelos, cada uno con su aminoácido, y el
+codón combinado que no lleva ninguna molécula no se reporta nunca.
+
+| Columna | Significado |
+|---|---|
+| `Chromosome`, `Gene` | Dónde está el codón |
+| `Codon` | Posición en la proteína |
+| `Positions` | Posiciones genómicas de las bases del codón, en el orden en que las lee el ribosoma |
+| `Reference Codon`, `Codon Allele` | Codón de referencia y observado, en la hebra codificante |
+| `AA Change` | El aminoácido del codón observado, como `Asp94Gly` (`Ter` para un stop, `Met1?` para un inicio perdido, como en la tabla principal), seguido de `(fs)` para moléculas en un marco desplazado (abajo) |
+| `Molecules` | Moléculas que llevan este alelo de codón |
+| `Spanning Molecules` | Moléculas que leen las tres bases |
+| `Partial Molecules` | Moléculas que llegan al codón pero dejan una base sin leer, por debajo del umbral de calidad, en un indel o con mates que no coinciden en una base o en un indel aguas arriba |
+| `Frequency` | `Molecules` entre `Spanning Molecules` |
+| `Catalogue` | Las entradas con las que coincide este alelo, como en la columna `Catalogue` de la tabla principal; un stop prematuro, un inicio perdido o un marco desplazado coinciden también con una entrada de pérdida de función del gen. `-` si ninguna |
+
+Solo se escriben alelos distintos de la referencia que alcanzan
+`--catalogue-codon-min-freq` (0.05) y `--catalogue-codon-min-reads` (3). Se
+lee toda entrada proteica que nombra lo que da un codón: un residuo cambiado
+por otro o por un stop, un stop perdido (`p.Ter187Arg`) y un inicio perdido
+(`p.Met1?`). El codón 1 se lee como iniciador, como en la tabla principal:
+cualquier codón de iniciación de la tabla de traducción es Met, y un codón que
+sustituye a un iniciador sin ser otro ni un stop es `Met1?`. Los
+desplazamientos de marco y las entradas de pérdida de función no son un codón y
+no se leen.
+
+Los codones se leen en los contigs donde la entrada de variantes tiene
+registros, y en cualquier otro contig del FASTA en el que la anotación coloca
+un gen del catálogo por su nombre (un GFF, o una fila del TSV que nombra el
+contig): también se lee un plásmido en el que el llamador no informó de nada.
+Un contig que la cabecera del BAM no nombra no tiene moléculas que leer, y sus
+codones se saltan con un aviso. Un VCF sin ningún registro sigue deteniendo la
+ejecución.
+
+Una molécula que lleva un indel que desplaza el marco, y que la muestra llama,
+aguas arriba en la misma secuencia codificante lee las bases del codón en otro
+marco. Lleva el indel tal como la tabla principal cuenta su soporte:
+exactamente como lo escribe el registro, en cualquiera de sus mates y en
+cualquier forma que lee la tabla principal (una inserción escrita contra la
+base que la sigue, o una deleción que además cambia una base). Cuando esas
+bases difieren del codón de referencia, su alelo se escribe con `(fs)` tras el
+cambio de aminoácido y solo coincide con la entrada de pérdida de función del
+gen, como la tabla principal escribe ese codón. Si los mates no coinciden en el
+indel, el codón queda sin leer. Una inserción entre dos codones, antes del
+codón o después, deja leídas sus tres bases. La tabla se rechaza con
+`--sample all`: un BAM son las moléculas de una sola muestra, y escritos en la
+tabla de cada muestra sus codones se atribuían a muestras cuyo VCF no lleva
+nada. En 86 aislados clínicos con dos cambios minoritarios en un codón de gyrA, los alelos
+encontrados en cada codón del catálogo coincidieron con los leídos de las
+mismas lecturas por un script independiente.
 
 ## Archivos JSON
 

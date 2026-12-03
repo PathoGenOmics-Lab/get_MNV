@@ -149,6 +149,33 @@ direcciones de asociación, y las tablas degeneradas donde `D'` no tiene valor,
 junto a los barridos de soporte de fase.
 
 
+## Cis o trans: la columna Codon Phase
+
+La columna `Codon Phase` (la clave INFO `CPHASE`) dice cómo están las
+sustituciones de la fila en las moléculas que las leen todas, la lectura con la
+que se actúa. Se lee de las moléculas, y `D'` la confirma con los mismos dos
+umbrales que deciden cuándo se retiene una coincidencia del catálogo (abajo):
+
+| `Codon Phase` | Cuándo | Qué significa para el codón |
+|---|---|---|
+| `cis` | ninguna molécula lleva una sustitución sin las demás, y `D'` >= `--phase-conflict-dprime` con p <= `--phase-conflict-p` donde `D'` está definido | Un solo cambio: el codón se lee como uno, como en `AA Changes` |
+| `trans` | ninguna molécula lleva más de una, cada una está en moléculas propias, y `D'` <= menos `--phase-conflict-dprime` con p <= `--phase-conflict-p` | Poblaciones distintas: cada sustitución se lee por separado, salvo que `Catalogue Withheld` diga que una va siempre con un cambio fuera de la fila |
+| `unresolved` | se leyeron las moléculas y no es ninguna de las dos | Dobles mutantes junto a mutantes sencillos, una sustitución en ninguna molécula, o demasiadas pocas moléculas para que `D'` lo confirme |
+| `-` | una fila de una sola variante, o ninguna molécula leyó todas las posiciones | No se midió nada; no es un hallazgo |
+
+En una muestra clonal un codón con dos sustituciones es `cis` por
+construcción: todas las moléculas llevan las dos, lo que deja `D'` sin definir
+y la disposición clara. La columna importa en muestras mezcladas, donde dos
+cambios en un codón pueden ser un doble mutante (`cis`) o dos poblaciones con
+un cambio cada una (`trans`). En el segundo caso el codón combinado nombra un
+aminoácido que no lleva ninguna molécula: una mezcla de `GAC>GGC` (Asp>Gly) y
+`GAC>AAC` (Asp>Asn) se combina en `AGC` (Ser). `D'` solo no distingue estos
+casos: con las dos sustituciones en más de la mitad de las moléculas llega a -1
+aunque un 30% de ellas lleve el codón entero, y aquí eso es `unresolved`,
+porque en las moléculas están tanto el codón como los cambios sueltos. En una
+fila de tres sustituciones, dos que viajan juntas junto a una tercera en otras
+moléculas también son `unresolved`.
+
 ## Cuando las lecturas desmienten una lectura
 
 Un codón con dos sustituciones tiene dos lecturas, y una coincidencia del
@@ -167,9 +194,10 @@ Catalogue Withheld  RIF: Assoc w R (rpoB p.Ser450Tyr, codon reading only: no mol
 ```
 
 La entrada se sigue listando, así que no se oculta nada, pero deja de afirmarse
-como encontrada. Una coincidencia que hacen las dos lecturas no se toca, ni
-tampoco una coincidencia de nucleótido (`c.1349C>A`, `g.761155C>A`): esa base
-está en las moléculas, acompañada o no.
+como encontrada. Una coincidencia que hacen las dos lecturas se mantiene salvo
+que las dos estén desmentidas (abajo), y una coincidencia de nucleótido
+(`c.1349C>A`, `g.761155C>A`) se mantiene siempre: esa base está en las
+moléculas, acompañada o no.
 
 **Deciden las moléculas, `D'` lo confirma.** La lectura de codón queda
 desmentida cuando ninguna de las moléculas que cubren el codón lleva todas las
@@ -192,6 +220,46 @@ desmintiera una lectura con `D'` de -0,05, una exclusión medible y sin sentido;
 la magnitud sola dejaría que lo hicieran tres moléculas.
 `--keep-unphased-codon-matches` lista todas esas coincidencias en `Catalogue`
 como cualquier otra.
+
+### Cuando ninguna molécula lleva el aminoácido
+
+`D'` se mide frente a las alternativas de la propia fila, y en un codón con
+una segunda alternativa en una posición eso no basta. Sea un codón `GCT` leído
+en las moléculas como `CTT`, `TCT`, `CCT` y la referencia: la fila que junta
+`G>T` en la primera base con `C>T` en la segunda es trans, y las moléculas con
+`C>T` (`CTT`) no llevan el `G>T` de esa fila, así que según los recuentos de la
+fila `C>T` va sola. No es así: siempre va con `G>C`, y su codón por SNV, `GTT`
+(Val), no está en ninguna molécula. Por eso, con `--catalogue` y `--bam`,
+get_MNV lee además las tres bases del codón en cada molécula, para las filas
+de dos o más sustituciones con las que coincide alguna entrada del catálogo, y
+las traduce: lo que nombra
+una entrada es un aminoácido, y una molécula puede llevarlo en otro codón, con
+un cambio sinónimo en otra base. Una lectura se retiene cuando ninguna molécula
+lleva el aminoácido que da y las moléculas que cruzan el codón bastan para que
+la ausencia sea prueba: si ese aminoácido estuviera en una fracción
+`--catalogue-codon-min-freq` (0.05) de ellas, no verlo en ninguna tendría
+probabilidad como mucho `--phase-conflict-p` (0.05). Con los valores por
+defecto hacen falta 59 moléculas. Una fila de una sola sustitución no se lee, y
+su coincidencia se mantiene.
+
+Con menos, la otra fila del ejemplo aún puede verlo: en la fila que junta `G>C`
+con `C>T`, toda molécula con `C>T` lleva `G>C`, y `D'` lo confirma en cuanto hay
+moléculas suficientes. La lectura propia de una sustitución es un solo codón,
+aparezca en la fila que aparezca: la referencia con esa sustitución sola. Así
+que recibe un único veredicto para todo el codón: cuando alguna fila muestra que
+toda molécula con la sustitución lleva las otras alternativas de esa fila, la
+lectura se retiene en todas las filas en que aparece, y las filas que no podían
+verlo con sus propios recuentos dan el motivo `per-SNV reading only: no molecule
+carries this substitution without another change at this codon` (desde 59
+moléculas, el del aminoácido, que se comprueba antes). La prueba del
+aminoácido vale también para la lectura de codón, a la que una sustitución que
+no está en ninguna molécula deja sin `D'` que la desmienta.
+
+Las dos lecturas de un codón pueden quedar desmentidas a la vez, y entonces se
+retiene también una entrada que hacen las dos (`codon and per-SNV readings: no
+molecule carries either`), igual que una entrada de pérdida de función que
+descansa en un stop que no lleva ninguna molécula.
+`--keep-unphased-codon-matches` también las lista todas.
 
 ### Por qué se retiene en vez de borrarse
 
