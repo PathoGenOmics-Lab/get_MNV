@@ -304,6 +304,11 @@ All notable changes to this project are documented in this file.
   moves two deletions WHO links to fbiC `p.Ala855fs`, which the bases after
   them repeat, so fbiC's coding sequence stays whole: 6 records are now
   flagged for none of their drugs instead of 4.
+- **The desktop app is off a vulnerable `url` release.** `url` moves from
+  2.5.8 to 2.5.9, and `form_urlencoded` from 1.2.2 to 1.2.3 with it, for
+  RUSTSEC-2026-0592: `Url::origin()` overflowed the stack on nested `blob:`
+  URLs. Only the desktop app pulls `url` in, through Tauri; the command-line
+  tool does not depend on it.
 
 ## [1.1.6] - 2026-10-29
 
