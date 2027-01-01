@@ -306,7 +306,7 @@ pub(crate) fn freq_from_ad(raw: &str, alt_index: usize) -> Option<f64> {
     let counts = allele_counts(raw);
     let alt = (*counts.get(alt_index + 1)?)?;
     let total = counts[0]? + counts[1..].iter().flatten().sum::<i64>();
-    (total > 0).then(|| alt as f64 / total as f64)
+    (total > 0).then_some(alt as f64 / total as f64)
 }
 
 /// ALT number `alt_index`'s share from FreeBayes' `AO`, one count per ALT, over
@@ -328,7 +328,7 @@ pub(crate) fn freq_from_ao_ro(
             counts.iter().flatten().sum::<i64>() + ro
         }
     };
-    (total > 0).then(|| alt as f64 / total as f64)
+    (total > 0).then_some(alt as f64 / total as f64)
 }
 
 pub(crate) fn parse_optional_freq_index(raw: &str, alt_index: usize) -> Option<f64> {
