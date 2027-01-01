@@ -186,6 +186,10 @@ All notable changes to this project are documented in this file.
   needed the residue after it and sent 36 of the 74 in the catalogue to WHO's
   genomic coordinates. Other insertions keep the flanking residues
   (`Lys2_Phe3insGly`).
+- **Reading a CRAM is faster.** noodles moves from 0.120 to 0.122, and a run on
+  367,627 simulated read pairs over the example genome goes from 17.8 to 1.2
+  seconds from a CRAM 3.0 file, with the output a BAM of the same reads gives.
+  noodles no longer keeps the reference it has read, so get_MNV now asks it to.
 
 ### Fixed
 
@@ -309,6 +313,9 @@ All notable changes to this project are documented in this file.
   RUSTSEC-2026-0592: `Url::origin()` overflowed the stack on nested `blob:`
   URLs. Only the desktop app pulls `url` in, through Tauri; the command-line
   tool does not depend on it.
+- **`serde_json` is past three advisories.** It moves from 1.0.154 to 1.0.157,
+  for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659, all three in
+  reading JSON. The command-line tool only writes it.
 
 ## [1.1.6] - 2026-10-29
 

@@ -6,6 +6,7 @@
 //! decoding CRAM itself, and keeps a single reading of CIGARs, bases and
 //! qualities instead of a second one that could drift from the first.
 
+use noodles::fasta::repository::adapters::{Cache, IndexedReader, Records};
 use noodles::sam::alignment::io::Write as _;
 use noodles::{bam, bgzf, cram, fasta, sam};
 use std::collections::{HashMap, HashSet};
@@ -201,14 +202,16 @@ fn reference_repository(fasta_path: &str) -> io::Result<fasta::Repository> {
     }
 
     // With a `.fai` index the sequence is read on demand; without one the
-    // whole FASTA is loaded, which is what the run does with it anyway.
+    // whole FASTA is loaded, which is what the run does with it anyway. The
+    // cache keeps what was read on demand: noodles' repository stopped doing so
+    // itself in 0.122, and without it every slice decoded goes back to the file.
     let index_path = format!("{fasta_path}.fai");
     let repository = if Path::new(&index_path).exists() {
         let reader = fasta::io::indexed_reader::Builder::default().build_from_path(fasta_path)?;
-        fasta::Repository::new(fasta::repository::adapters::IndexedReader::new(reader))
+        fasta::Repository::new(Cache::new(IndexedReader::new(reader)))
     } else {
         let mut reader = fasta::io::reader::Builder.build_from_path(fasta_path)?;
-        let records = reader.records().collect::<io::Result<Vec<_>>>()?;
+        let records = reader.records().collect::<io::Result<Records>>()?;
         fasta::Repository::new(records)
     };
     cache.insert(fasta_path.to_string(), repository.clone());
@@ -217,7 +220,7 @@ fn reference_repository(fasta_path: &str) -> io::Result<fasta::Repository> {
 
 #[cfg(test)]
 mod tests {
-    use super::select_containers;
+    use super::{reference_repository, select_containers};
     use noodles::core::Position;
     use noodles::cram::crai;
     use noodles::sam::header::record::value::{map::ReferenceSequence, Map};
@@ -254,5 +257,38 @@ mod tests {
         assert_eq!(offsets("chr1:201-299", &index), Vec::<u64>::new());
         assert_eq!(offsets("chr2:10-20", &index), vec![900]);
         assert_eq!(offsets("chr3:10-20", &index), Vec::<u64>::new());
+    }
+
+    /// A CRAM asks for its reference once per slice, so what was read has to
+    /// stay in memory: after the file changes, the bases already read are the
+    /// ones it gives back, with a `.fai` index and without one.
+    #[test]
+    fn the_reference_of_a_cram_is_read_from_the_file_once() {
+        for indexed in [true, false] {
+            let fasta = std::env::temp_dir().join(format!(
+                "get_mnv_cram_reference_{}_{indexed}.fa",
+                std::process::id()
+            ));
+            let fai = fasta.with_extension("fa.fai");
+            std::fs::write(&fasta, ">chr1\nACGTACGT\n").unwrap();
+            if indexed {
+                std::fs::write(&fai, "chr1\t8\t6\t8\t9\n").unwrap();
+            }
+
+            let bases = || {
+                let repository = reference_repository(fasta.to_str().unwrap()).unwrap();
+                let interval = Position::new(3).unwrap()..=Position::new(6).unwrap();
+                let sequence = repository.get_interval(b"chr1", interval).unwrap();
+                sequence.map(|sequence| sequence.as_ref().to_vec())
+            };
+            let before = bases();
+            std::fs::write(&fasta, ">chr1\nTTTTTTTT\n").unwrap();
+            let after = bases();
+            std::fs::remove_file(&fasta).unwrap();
+            std::fs::remove_file(&fai).ok();
+
+            assert_eq!(before.as_deref(), Some(&b"GTAC"[..]), "indexed: {indexed}");
+            assert_eq!(after, before, "indexed: {indexed}");
+        }
     }
 }
